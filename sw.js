@@ -1,4 +1,4 @@
-const CACHE = 'mevzuat-v2';
+const CACHE = 'mevzuat-v3';
 const ASSETS = ['./', 'index.html', 'styles.css', 'parser.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {

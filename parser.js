@@ -63,8 +63,18 @@
     ['fsek', '5846', 'FİKİR VE SANAT ESERLERİ KANUNU'],
     ['kik', '4734', 'KAMU İHALE KANUNU'],
     ['otv', '4760', 'ÖZEL TÜKETİM VERGİSİ KANUNU'],
-    ['cbk', '1', '1 SAYILI CUMHURBAŞKANLIĞI TEŞKİLATI HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ'],
-    ['kit', '233', 'KAMU İKTİSADİ TEŞEBBÜSLERİ HAKKINDA KHK'],
+    ['cbk', '1', '1 SAYILI CUMHURBAŞKANLIĞI TEŞKİLATI HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
+    ['cbk2', '2', 'GENEL KADRO VE USULÜ HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
+    ['cbk3', '3', 'ÜST KADEME KAMU YÖNETİCİLERİ İLE KAMU KURUM VE KURULUŞLARINDA ATAMA USULLERİNE DAİR CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
+    ['cbk4', '4', 'BAKANLIKLARA BAĞLI, İLGİLİ, İLİŞKİLİ KURUM VE KURULUŞLAR İLE DİĞER KURUM VE KURULUŞLARIN TEŞKİLATI HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
+    ['kit', '233', 'KAMU İKTİSADİ TEŞEBBÜSLERİ HAKKINDA KANUN HÜKMÜNDE KARARNAME', 'KHK'],
+    ['humk', '1086', 'HUKUK USULÜ MUHAKEMELERİ KANUNU', 'MULGA'],
+    ['cmuk', '1412', 'CEZA MUHAKEMELERİ USULÜ KANUNU', 'MULGA'],
+    ['etck', '765', 'TÜRK CEZA KANUNUNUN YÜRÜRLÜKTEN KALDIRILMIŞ HÜKÜMLERİ', 'MULGA'],
+    ['ebk', '818', 'BORÇLAR KANUNUNUN YÜRÜRLÜKTEN KALDIRILMIŞ HÜKÜMLERİ', 'MULGA'],
+    ['emk', '743', 'TÜRK KANUNU MEDENİSİNİN YÜRÜRLÜKTEN KALDIRILMIŞ HÜKÜMLERİ', 'MULGA'],
+    ['ettk', '6762', 'TÜRK TİCARET KANUNUNUN YÜRÜRLÜKTEN KALDIRILAN HÜKÜMLERİ', 'MULGA'],
+    ['eiş', '1475', 'İŞ KANUNU', 'KANUN'],
   ];
 
   const norm = (s) => String(s || '').replace(/[İıI]/g, 'i').toLowerCase();
@@ -86,17 +96,24 @@
   }
 
   const AB = {};
+  const AB_TUR = {};
   const NO_TO_AB = {};
   const NO_TO_TABLO_AD = {};
   const STEMLER = [];
-  for (const [kis, no, ad] of KIS_TABLO) {
+  for (const [kis, no, ad, tur = 'KANUN'] of KIS_TABLO) {
     AB[norm(kis)] = no;
     AB[trDusur(kis)] = no;
-    if (!NO_TO_AB[no]) NO_TO_AB[no] = kis.toLocaleUpperCase('tr');
-    if (!NO_TO_TABLO_AD[no]) NO_TO_TABLO_AD[no] = norm(ad);
+    AB_TUR[norm(kis)] = tur;
+    AB_TUR[trDusur(kis)] = tur;
+    if (tur === 'KANUN' || tur === 'MULGA') {
+      if (!NO_TO_AB[no]) NO_TO_AB[no] = kis.toLocaleUpperCase('tr');
+      if (!NO_TO_TABLO_AD[no]) NO_TO_TABLO_AD[no] = norm(ad);
+    }
     const na = norm(ad);
-    if (na.endsWith('kanunu')) STEMLER.push([na.slice(0, -1), no]);
-    else if (na.endsWith('anayasasi')) STEMLER.push(['anayasa', no]);
+    if (tur === 'KANUN') {
+      if (na.endsWith('kanunu')) STEMLER.push([na.slice(0, -1), no]);
+      else if (na.endsWith('anayasasi')) STEMLER.push(['anayasa', no]);
+    }
   }
   STEMLER.sort((a, b) => b[0].length - a[0].length);
 
@@ -1105,7 +1122,7 @@
   }
 
   return {
-    KIS_TABLO, AB, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
+    KIS_TABLO, AB, AB_TUR, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
     norm, trDusur, esc, toSup, trTitle,
     parseHead, head, son, prep, fnBlokBaslangici, fnParse, parse, paras,
     etiket, anahtar, fikraHaritasi, paraAtiflar, maddeAtiflari,

@@ -199,6 +199,37 @@ body {
   background: var(--ac-soft);
   color: var(--ac);
 }
+.law-badge.badge-cbk { background: var(--ext-soft); color: var(--ext); }
+.law-badge.badge-khk { background: var(--link-soft); color: var(--link); }
+.law-badge.badge-mulga { background: var(--surface-2); color: var(--mut); }
+
+.sync-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--ln);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--ink-2);
+  box-shadow: var(--sh);
+}
+.sync-banner .sync-bar {
+  flex: 1;
+  min-width: 60px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.sync-banner .sync-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--ac);
+  transition: width 0.2s;
+}
 
 .icon-btn {
   display: inline-flex;
