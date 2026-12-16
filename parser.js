@@ -160,7 +160,7 @@
     const n = norm(s);
     const m = n.match(HEAD_RE);
     if (!m) return null;
-    if (!gevsek && !/^\s*(?:[-–—:.*]|$)/.test(n.slice(m[0].length))) return null;
+    if (!gevsek && !/^\s*(?:[-–—:.*]|$|\((?:ek|değişik|mülga|iptal|yeniden|başliği)(?![a-zçğıöşüA-ZÇĞİÖŞÜ]))/.test(n.slice(m[0].length))) return null;
     const p = m[1].trim();
     const num = m[2];
     const key = p.split(/\s+/).filter(Boolean).map((x) => OK[x]).join('') + num;
@@ -264,12 +264,15 @@
   const _BIRIM = 'KİTAP|KISIM|BAP|BAB|BÖLÜM|FASIL|AYIRIM';
 
   function prep(md) {
-    let t = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    let t = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00ad/g, '');
     t = t.replace(/\\\[(\d+)\\\]/g, '[$1]');
     t = t.replace(/\\[ \t]*(?=\n)/g, '');
     t = t.replace(/\([ \t\n]*(Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)([^()]*)\)/gi,
       (_, a, b) => `(${a}${b.replace(/\s+/g, ' ')})`);
     t = t.replace(new RegExp(`^[ \\t]*(\\**)([${AL}]+(?:[ \\t]+[${AL}]+){0,2})[ \\t]*\\**[ \\t]*\\n+[ \\t]*\\**(${_BIRIM})(?=[ \\t\\n:.\\-–—*]|$)`, 'gmi'), '$1$2 $3');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*/[ \\t]*(?:\\n+[ \\t]*)?([${AL}]+)(?=[ \\t\\n:\\-–—.*]|$)`, 'gm'), '$1/$2');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?)\\**(?=[ \\t]*\\n+[ \\t]*[-–—:])`, 'gm'), '$1 $2');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*\\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı))`, 'gmi'), '$1 $2');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*[-–—:.*])`, 'gm'), '$1 $2');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*\\n+[ \\t]*(\\/[${AL}]+)(?:[ \\t]*\\n+[ \\t]*([-–—:]+))?`, 'gm'),
       (_, a, b, c) => `${a}${b} ${c || ''}`);
@@ -417,14 +420,51 @@
     return { fn: pa, fnStart };
   }
 
-  const PARA_BASLA = new RegExp(`^(?:\\(\\d+\\)|\\((?:Değişik|Ek|Mülga|İptal|Yeniden)[^)]*\\)|[${AL}0-9]+\\)\\s|\\d+\\s*[-–—]\\s|[IVXLCDM]+\\.\\s|[-*]\\s)`, 'i');
+  const NOT_LET = `(?!${LET})`;
+  const PAREN_REF_LA = `(?!\\s*(?:numaral[ıiİ]|say[ıiİ]l[ıiİ]|nolu|['’]?(?:[iİ]?nc[iİ]|ı?nc[ıI]|u?ncu|ü?ncü))${NOT_LET})`;
+  const INLINE_NOT_BAS = new RegExp(
+    '^\\((?:' +
+    `ek\\s+(?:cümle(?:ler)?|son\\s+cümle|ibare(?:ler)?|kelime(?:ler)?|sözcük(?:ler)?|parantez)` +
+    `|(?:değişik|mülga|iptal|yeniden(?:\\s+düzenle(?:me|nen))?)\\s+(?:(?:${norm('ikinci|üçüncü|dördüncü|beşinci|altıncı|yedinci|sekizinci|dokuzuncu|onuncu|son')})\\s+)?(?:cümle(?:ler)?|ibare(?:ler)?|kelime(?:ler)?|sözcük(?:ler)?|parantez)` +
+    `)${NOT_LET}`
+  );
+  const FIKRA_NOT_BAS = new RegExp(`^\\((?:ek|değişik|mülga|iptal|yeniden(?:\\s+düzenle(?:me|nen))?)\\s+(?:[^\\s)]+\\s+)?fikra${NOT_LET}`);
+  const NOT_BAS = /^\((?:değişik|ek|mülga|iptal|yeniden)[^)]*\)/;
+  const PARA_BASLA = new RegExp(`^(?:\\(\\d+\\)${PAREN_REF_LA}|\\((?:Değ[iİ]ş[iİ]k|Ek|Mülga|[iİ]ptal|Yen[iİ]den)[^)]*\\)|[${AL}0-9]{1,3}\\)\\s|\\d+\\s*[-–—]\\s|[IVXLCDM]+\\.\\s|[-*]\\s)`, 'i');
   const TEK_NUM = new RegExp(`^(?:\\(\\d+\\)|\\d{1,2}\\.|[${AL}]\\))$`);
-  const ITEM_BAS = new RegExp(`^(?:\\(\\d+\\)|\\d{1,2}\\.(?:\\s|$)|[${AL}0-9]+\\)(?:\\s|$)|\\d+\\s*[-–—]\\s|[IVXLCDM]+\\.\\s|[-*]\\s)`);
+  const ITEM_BAS = new RegExp(`^(?:\\(\\d+\\)${PAREN_REF_LA}|\\d{1,2}\\.(?:\\s|$)|[${AL}0-9]{1,3}\\)(?:\\s|$)|\\d+\\s*[-–—]\\s|[IVXLCDM]+(?:\\.|\\s*[-–—])\\s|[-*]\\s)`, 'i');
+  const LIST_ITEM_BAS = new RegExp(`^(?:[${AL}0-9]{1,3}\\)\\s|\\d{1,2}\\.\\s|[IVXLCDM]+(?:\\.|\\s*[-–—])\\s|[-*]\\s)`);
+  const ELL_SON = /\(\s*(?:\.{2,3}|…)\s*\)(?:\s*(?:\[\^?\d+\]|\d{1,3}))*$/;
+  const INLINE_NOT_SON = new RegExp(
+    `\\((?<ic>(?:ek|değişik|mülga|iptal|yeniden(?:\\s+düzenle(?:me|nen))?)\\s+` +
+    `(?:(?:${norm('birinci|ikinci|üçüncü|dördüncü|beşinci|altıncı|yedinci|sekizinci|dokuzuncu|onuncu|son')})\\s+)?` +
+    `(?:cümle(?:ler)?|ibare(?:ler)?|kelime(?:ler)?|sözcük(?:ler)?|parantez)[^)]*)\\)` +
+    `(?:\\s*(?:\\[\\^?\\d+\\]|\\d{1,3}))*$`
+  );
+  const ELL_BAS = /^\(\s*(?:\.{2,3}|…)\s*\)/;
+  const MULGA_FIKRA_ELL = /^\s*(?:\((?:mülga|iptal)[^)]*fikra[^)]*\)\s*)+\(\s*(?:\.{2,3}|…)\s*\)(?:\s*(?:\[\^?\d+\]|\d{1,3}))*$/;
+  const MULGA_FIKRA_TEK = /^\s*(?:(?:\(\d+\)|\d{1,2}\.)\s*)?(?:\((?:(?:ek|değişik)[^)]*;\s*)?(?:mülga|iptal)[^)]*(?:fikra|madde)[^)]*\)\s*)+(?:\(\s*(?:\.{2,3}|…)\s*\)\s*)?(?:\[\^?\d+\]|\d{1,3})*\s*$/;
+  const NOT_SATIR_RE = new RegExp(`^(?:(?<num>(?:\\(\\d+\\)|\\d{1,2}\\.|[${AL}]\\)))\\s*)?(?<notlar>(?:\\((?:${norm('ek|değişik|mülga|iptal|yeniden|başlığı')})[^)]*\\)\\s*)+)(?:\\[\\^?\\d+\\]\\s*|\\d{1,3}\\s*)*$`);
+  const PAREN_REF_BAS = new RegExp(`^\\(\\d+\\)\\s*(?:${norm('numaralı|sayılı|nolu')}|['’]?(?:i?nci|u?ncu|ü?ncü))${NOT_LET}`);
+  const BENT_REF_BAS = /^\([a-zçğıöşü]\)(?:,\s*\([a-zçğıöşü]\)|\s+(?:ve|veya|ile|ya\s+da)\s+\([a-zçğıöşü]\))*\s+ben[dt]/;
+  const FN_ONLY_BLK = /^(?:\[\^?\d+\][ \t]*)+$/;
+  const TURKCE_YUKLEM_SON = new RegExp(`(?:${norm('düzenlenir|uygulanır|yapılır|verilir|edilir|olur|sayılır|bulunur|bulunmaz|alınır|ödenir|konulur|kurulur|tutulur|görülür|aranmaz|edilemez|verilemez|olamaz|geçemez|başlar|biter|girer|yürütür|yaptırılır|yetkilidir|saklıdır|zorundadır|mecburdur|tabidir|yükümlüdür|sorumludur|bağlıdır|kesindir|geçerlidir|mümkündür|gerekir|gerektirir|kalır|çıkarılır|kesilir|öngörülür|belirlenir|gösterilir|istenebilir|hükmolunur|cezalandırılır|kaldırılmıştır|eklenmiştir|değiştirilmiştir')})$`);
+  const SADECE_MULGA_NORM = /^\((?:mülga|iptal)[^)]*\)$/;
+  const NOT_RE_NORM = new RegExp(`\\((?:${norm('ek|değişik|mülga|iptal|yeniden|başlığı')})[^)]*\\)`, 'g');
 
-  function notDevamEdebilir(s) {
-    if (!NOT_FULL_RE.test(s)) return false;
-    if (SADECE_MULGA_RE.test(s) && !/Yeniden|Değişik/i.test(s)) return false;
-    return true;
+  function notSatirDurumu(s) {
+    const sTemiz = norm(s.replace(/\*\*/g, '')).trim();
+    const m = sTemiz.match(NOT_SATIR_RE);
+    if (!m || !m.groups) return null;
+    const notlar = m.groups.notlar.match(NOT_RE_NORM);
+    if (!notlar || !notlar.length) return null;
+    const sonN = notlar[notlar.length - 1];
+    const lastIsMulga = SADECE_MULGA_NORM.test(sonN) && !/yeniden|değişik/.test(sonN);
+    return { hasNum: Boolean(m.groups.num), lastIsMulga };
+  }
+
+  function paraSonTemiz(s) {
+    return s.replace(/\*\*/g, '').replace(/(?:\s*\[\^?\d+\])+\s*$/, '').trim();
   }
 
   function temizlePara(p) {
@@ -441,6 +481,9 @@
   function paras(satirlar) {
     let t = satirlar.join('\n');
     t = t.replace(/(^|[ \t])([A-ZÇĞİÖŞÜa-zçğıöşü])\n([a-zçğıöşü]{2,})/gm, '$1$2$3');
+    t = t.replace(/(^|[ \t])ve\nya(?=[ \t\n.,;:!?]|$)/gm, '$1veya');
+    t = t.replace(/(^|[ \t])\(\n(\d{1,2}\))/gm, '$1($2');
+    t = t.replace(/^(\d{1,2})[ \t]+\.(?=[ \t]|$)/gm, '$1.');
     const out = [];
     let buf = '';
     for (let line of t.split('\n')) {
@@ -448,6 +491,20 @@
       if (/^[-–—]{3,}$/.test(line)) continue;
       if (!line) {
         if (buf) { out.push(buf); buf = ''; }
+        continue;
+      }
+      const nline = norm(line);
+      if (buf && INLINE_NOT_BAS.test(nline)) {
+        buf = buf + ' ' + line;
+        continue;
+      }
+      if (NOT_BAS.test(nline)) {
+        if (!buf || TEK_NUM.test(buf) || notSatirDurumu(buf) !== null || /[.;:!?…"'”’]\s*$/.test(paraSonTemiz(buf))) {
+          if (buf) out.push(buf);
+          buf = line;
+        } else {
+          buf = buf + ' ' + line;
+        }
         continue;
       }
       if (PARA_BASLA.test(line)) {
@@ -460,27 +517,117 @@
     if (buf) out.push(buf);
 
     const res = [];
-    let i = 0;
-    while (i < out.length) {
-      const p = out[i];
-      if (TEK_NUM.test(p) && i + 1 < out.length && !ITEM_BAS.test(out[i + 1])) {
-        const nxt = out[i + 1];
-        if (notDevamEdebilir(nxt) && i + 2 < out.length && !ITEM_BAS.test(out[i + 2]) && !NOT_FULL_RE.test(out[i + 2])) {
-          res.push(p + ' ' + nxt + ' ' + out[i + 2]);
-          i += 3;
-          continue;
-        }
-        res.push(p + ' ' + nxt);
-        i += 2;
+    for (const p of out) {
+      if (!res.length) {
+        res.push(p);
         continue;
       }
-      if (notDevamEdebilir(p) && i + 1 < out.length && !ITEM_BAS.test(out[i + 1]) && !NOT_FULL_RE.test(out[i + 1])) {
-        res.push(p + ' ' + out[i + 1]);
-        i += 2;
+      const prev = res[res.length - 1];
+      const np = norm(p);
+      // 1. Yalnız dipnot referansı bloğu
+      if (FN_ONLY_BLK.test(p)) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 2. Tek başına fıkra/bent numarası "(1)" / "2." / "a)"
+      if (TEK_NUM.test(prev) && !ITEM_BAS.test(p)) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 3. Başlık/not satırı ile gövdesinin veya art arda değişiklik notlarının birleştirilmesi
+      const ns = notSatirDurumu(prev);
+      if (ns !== null && !ITEM_BAS.test(p)) {
+        if (!ns.lastIsMulga) {
+          if (NOT_SATIR_RE.test(norm(p.replace(/\*\*/g, '')).trim())) {
+            if (ns.hasNum || !FIKRA_NOT_BAS.test(np)) {
+              res[res.length - 1] = prev + ' ' + p;
+              continue;
+            }
+          } else if (!FIKRA_NOT_BAS.test(np)) {
+            res[res.length - 1] = prev + ' ' + p;
+            continue;
+          }
+        } else if (ns.hasNum && new RegExp(`^\\((?:yeniden|değişik)${NOT_LET}`).test(np) && !FIKRA_NOT_BAS.test(np)) {
+          res[res.length - 1] = prev + ' ' + p;
+          continue;
+        }
+      }
+      // 4. Kaldırılmış ibare (…) [N] sonrası devam
+      const prevNb = prev.replace(/\*\*/g, '').trim();
+      const prevNbNorm = norm(prevNb);
+      if (ELL_SON.test(prevNb) && !MULGA_FIKRA_ELL.test(prevNbNorm) && !ITEM_BAS.test(p) && !FIKRA_NOT_BAS.test(np)) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 4b. Satır içi değişiklik/ek cümle notu ile biten paragrafın devam cümlesi
+      const mIn = prevNbNorm.match(INLINE_NOT_SON);
+      if (mIn && mIn.groups && !ITEM_BAS.test(p) && !FIKRA_NOT_BAS.test(np)) {
+        const sonIc = mIn.groups.ic.split(';').pop().trim();
+        const sonMulga = new RegExp(`^(?:mülga|iptal)${NOT_LET}`).test(sonIc);
+        if ((!sonMulga && !NOT_BAS.test(np)) || (sonMulga && ELL_BAS.test(p))) {
+          res[res.length - 1] = prev + ' ' + p;
+          continue;
+        }
+      }
+      // 5. Boş satır sonrası satır içi (Ek cümle / Değişik cümle / Mülga cümle / Ek ibare) devamı
+      if (INLINE_NOT_BAS.test(np) && !MULGA_FIKRA_TEK.test(prevNbNorm) && !/:\s*$/.test(paraSonTemiz(prev))) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 6. Cümle içi "(N) numaralı / sayılı ..." atıfının boş satırla bölünmesi
+      if (PAREN_REF_BAS.test(np) && !/[.;:!?…"'”’]\s*$/.test(paraSonTemiz(prev))) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      if (BENT_REF_BAS.test(np) && p.length >= 25 && /[a-zçğıöşü]/.test(paraSonTemiz(prev)) && !/[.;:!?…"'”’,\]]\s*$/.test(paraSonTemiz(prev))) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 7. Cümle ortası küçük harfle devam eden boş satır kırılması
+      const pt = paraSonTemiz(prev);
+      const ptNd = /^\(\d+\)\s+\d+$/.test(pt) ? pt : pt.replace(/(?:\s+\d{1,3})+$/, '').trim();
+      if (/^[a-zçğıöşü]/.test(p) && !ITEM_BAS.test(p) && /[a-zçğıöşü]/.test(pt) && !/[.;:!?…"'”’]\s*$/.test(ptNd)) {
+        if (!(LIST_ITEM_BAS.test(prev) && ptNd.endsWith(','))) {
+          res[res.length - 1] = prev + ' ' + p;
+          continue;
+        }
+      }
+      // 8. Özel isim başlangıcı nedeniyle büyük harfle devam eden cümle ortası kırılma (muhafazakâr)
+      const openParen = (prev.match(/\(/g) || []).length > (prev.match(/\)/g) || []).length;
+      const openQuote = ((prev.match(/"/g) || []).length % 2) === 1;
+      const prevProseOpen = (
+        pt.length >= 25 &&
+        /[a-zçğıöşü]/.test(pt) &&
+        !(/^[A-Za-zÇĞİÖŞÜçğıöşü0-9]{1,2}\)\s/.test(pt) && pt.length < 65) &&
+        !/^\((?!\d+\))[^)]+\)\s+[A-ZÇĞİÖŞÜ][^.]{1,45}$/.test(pt) &&
+        !/[.;:!?…"'”’)\]]\s*(?:\d{1,3}\s*)*$/.test(pt) &&
+        !pt.endsWith(',') &&
+        !TURKCE_YUKLEM_SON.test(norm(ptNd))
+      );
+      if ((openParen || openQuote || prevProseOpen) &&
+          /^[A-ZÇĞİÖŞÜ]/.test(p) &&
+          /[a-zçğıöşü]/.test(p) &&
+          !ITEM_BAS.test(p) &&
+          !NOT_BAS.test(np) &&
+          !/^[^.]{1,45}\s*:/.test(p) &&
+          (p.length >= 25 || /[.!?]\s*(?:\[\^?\d+\]\s*)*$/.test(p))) {
+        res[res.length - 1] = prev + ' ' + p;
+        continue;
+      }
+      // 8b. Numaralı fıkra "(N) ..." açık uçlu satır devamı (kısa başlangıç, tarih/sayı, tırnak veya bent atfı)
+      if (/^\(\d+\)\s+/.test(ptNd) &&
+          notSatirDurumu(prev) === null &&
+          !/[.;:!?…"'”’)\]]$/.test(ptNd) &&
+          !TURKCE_YUKLEM_SON.test(norm(ptNd)) &&
+          !ITEM_BAS.test(p) &&
+          !NOT_BAS.test(np) &&
+          !/^[^.]{1,45}\s*:\s*\S/.test(p) &&
+          ((!ptNd.endsWith(',') && /^[A-ZÇĞİÖŞÜa-zçğıöşü0-9“"'(]/.test(p)) ||
+           (ptNd.endsWith(',') && /^\d/.test(p)))) {
+        res[res.length - 1] = prev + ' ' + p;
         continue;
       }
       res.push(p);
-      i++;
     }
     return res.map(temizlePara).filter(Boolean);
   }
