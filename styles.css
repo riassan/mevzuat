@@ -1088,5 +1088,294 @@ a.xref-ext:hover { background: rgba(13, 116, 107, 0.2); }
   font-size: 14px;
 }
 
+/* ---- Parasal Sınırlar & YDO Arayüzü ---- */
+.parasal-nav-btn {
+  font: 700 16px/1 var(--font-ui);
+  color: var(--ac);
+}
+
+.money-hit {
+  background: var(--g);
+  background: color-mix(in srgb, var(--g) 11%, transparent);
+  border-bottom: 1.5px dashed var(--g);
+  border-radius: 4px;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.money-pill {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-left: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--g) 15%, transparent);
+  color: var(--g);
+  font: 700 11.5px/1.35 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.money-pill.is-oto {
+  background: var(--ac-soft);
+  color: var(--ac);
+}
+
+.chip.chip-money {
+  border-color: color-mix(in srgb, var(--g) 28%, transparent);
+  background: color-mix(in srgb, var(--g) 11%, transparent);
+  color: var(--g);
+  font-weight: 600;
+}
+.chip.chip-money b { color: var(--g); }
+
+.parasal-home-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  margin: 12px 0 6px;
+  background: var(--surface);
+  border: 1px solid var(--ln);
+  border-left: 3px solid var(--g);
+  border-radius: var(--radius);
+  text-decoration: none;
+  color: inherit;
+  box-shadow: var(--sh);
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.parasal-home-banner:hover {
+  border-color: var(--g);
+  background: var(--surface-2);
+}
+.parasal-home-banner:active { transform: scale(0.99); }
+.parasal-home-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--g) 14%, transparent);
+  color: var(--g);
+  font: 700 16px/1 var(--font-ui);
+}
+.parasal-home-body { flex: 1; min-width: 0; }
+.parasal-home-title {
+  font: 600 14px/1.25 var(--font-ui);
+  color: var(--ink);
+}
+.parasal-home-sub {
+  font-size: 12.5px;
+  color: var(--mut);
+  margin-top: 2px;
+}
+
+.parasal-card {
+  border-left: 3px solid var(--g);
+}
+.parasal-head-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.parasal-year-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.py-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ln);
+  background: var(--surface-2);
+  color: var(--mut);
+  font: 600 11.5px/1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.py-btn:hover { color: var(--ink); }
+.py-btn.is-on {
+  background: var(--g);
+  color: var(--ac-ink);
+  border-color: transparent;
+}
+
+.parasal-item {
+  padding: 10px 0;
+  border-top: 1px solid var(--ln);
+}
+.parasal-item:first-of-type { border-top: 0; padding-top: 2px; }
+.parasal-item:last-of-type { padding-bottom: 2px; }
+.parasal-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.parasal-item-title {
+  font: 600 14px/1.35 var(--font-ui);
+  color: var(--ink);
+}
+.parasal-type-badge {
+  flex: none;
+  font: 700 10.5px/1.2 var(--font-ui);
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--mut);
+}
+.parasal-type-badge.is-ydo {
+  background: color-mix(in srgb, var(--g) 14%, transparent);
+  color: var(--g);
+}
+.parasal-type-badge.is-sabit { background: var(--surface-2); color: var(--ink-2); }
+.parasal-type-badge.is-karar { background: var(--link-soft); color: var(--link); }
+.parasal-type-badge.is-teblig { background: var(--ext-soft); color: var(--ext); }
+.parasal-type-badge.is-oto { background: var(--ac-soft); color: var(--ac); }
+
+.parasal-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.parasal-amt-main {
+  font: 700 17px/1.25 var(--font-ui);
+  color: var(--g);
+}
+.parasal-amt-main.is-muted {
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.parasal-amt-next {
+  font: 600 13px/1.3 var(--font-ui);
+  color: var(--ac);
+}
+.parasal-meta {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mut);
+}
+.parasal-warn {
+  display: inline-block;
+  margin-top: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--r) 14%, transparent);
+  color: var(--r);
+  font: 600 12px/1.3 var(--font-ui);
+}
+.parasal-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+.parasal-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  text-decoration: none;
+  color: inherit;
+  font-size: 13px;
+}
+.parasal-summary-row:hover { border: 1px solid var(--ac); padding: 5px 8px; }
+
+.parasal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.parasal-grid-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--surface);
+  border: 1px solid var(--ln);
+  border-radius: 12px;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.parasal-grid-row:hover { border-color: var(--ln-s); background: var(--surface-2); }
+.parasal-row-vals {
+  flex: none;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.parasal-row-main {
+  font: 700 14.5px/1.25 var(--font-ui);
+  color: var(--g);
+  white-space: nowrap;
+}
+.parasal-row-main.is-fixed { color: var(--ink-2); }
+.parasal-row-next {
+  font: 500 12px/1.3 var(--font-ui);
+  color: var(--ac);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.ydo-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.ydo-table th, .ydo-table td {
+  text-align: left;
+  padding: 9px 8px;
+  border-bottom: 1px solid var(--ln);
+}
+.ydo-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--mut);
+}
+.ydo-rate { font-weight: 700; color: var(--g); }
+
+.calc-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+@media (max-width: 480px) {
+  .calc-grid { grid-template-columns: 1fr; }
+}
+.calc-result {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--g) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--g) 28%, transparent);
+  margin-bottom: 12px;
+}
+.calc-result-val {
+  font: 700 24px/1.2 var(--font-ui);
+  color: var(--g);
+  font-variant-numeric: tabular-nums;
+}
+
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes slideUp { from { transform: translateY(24px); opacity: 0.7; } to { transform: translateY(0); opacity: 1; } }

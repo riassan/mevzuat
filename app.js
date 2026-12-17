@@ -3,6 +3,7 @@
   'use strict';
 
   const P = window.MevzuatParser;
+  const PR = window.MevzuatParasal;
   const {
     AB, AB_TUR, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
     norm, trDusur, esc, toSup, trTitle,
@@ -22,7 +23,7 @@
   const DEFAULT_FAVS = ['5237', '5271', '4721', '6098', '6100', '6102', '2004', '2709', '2577', '4857', 'cbk:1', '6502'];
   const CORE_LAW_NOS = new Set([
     '2709', '5237', '5271', '4721', '6098', '6100', '6102', '2004', '2577', '2576', '2575',
-    '4857', '657', '5510', '6698', '6502', '2918', '7201', '1136', '6216', '5235',
+    '4857', '657', '5510', '6698', '6502', '2918', '7201', '1136', '5684', '6216', '5235',
     '213', '3065', '634', '5275', '5326', '5393', '2942', '4483', '2247', '5718', '1475',
   ]);
   const CORE_CBK_NOS = new Set(['1', '2', '3', '4', '34']);
@@ -39,6 +40,8 @@
     theme: localStorage.getItem('theme') || 'auto',
     fontSize: parseInt(localStorage.getItem('fontSize') || '18', 10) || 18,
     kwOn: localStorage.getItem('kwOn') !== '0',
+    parasalOn: localStorage.getItem('parasalOn') !== '0',
+    parasalYil: localStorage.getItem('parasalYil') || 'oto',
   });
 
   const getFavs = () => getJSON('fav', DEFAULT_FAVS).map(String);
@@ -258,6 +261,14 @@
     const s = rawInput.trim();
     if (!s) return null;
     const parts = s.split(/\s+/);
+    const p0 = trDusur(parts[0]);
+    if (p0 === 'parasal' || p0 === 'ydo') {
+      if (parts.length === 1) return { type: 'parasal', sub: p0 === 'ydo' ? 'ydo' : '' };
+      const subTok = trDusur(parts[1]);
+      if (subTok === 'ydo' || subTok === 'hesap') return { type: 'parasal', sub: subTok };
+      const target = resolveLawToken(parts.slice(1).join(' '), allDocuments());
+      return { type: 'parasal', sub: target ? target.no : subTok, law: target || null };
+    }
     if (curLaw && (curView === 'a' || curView === 'l')) {
       const joined = parts.length === 2 && /^(ek|e|geçici|gecici|g|mükerrer|mukerrer)$/i.test(parts[0]) ? parts[0] + parts[1] : s;
       const fm = joined.match(/^(.+?)\/(\d+)$/);
@@ -558,6 +569,102 @@
     });
   }
 
+  function _turEtiketi(r) {
+    if (r.kaynak === 'oto') return { text: '~Tahmini İPC', cls: 'is-oto' };
+    if (r.tur === 'ydo') return { text: 'YDO', cls: 'is-ydo' };
+    if (r.tur === 'sabit') return { text: 'Sabit', cls: 'is-sabit' };
+    if (r.tur === 'karar') return { text: 'CB Kararı', cls: 'is-karar' };
+    if (r.tur === 'teblig') return { text: 'Tebliğ', cls: 'is-teblig' };
+    return { text: 'Bilgi', cls: '' };
+  }
+
+  function buildParasalCard(law, a, pInfo, merged, hedefYil, compact = false) {
+    if (!PR || !pInfo || !pInfo.kayitlar || !pInfo.kayitlar.length) return '';
+    const { ydo, kayitlar } = merged;
+    const yillar = PR.mevcutYillar(ydo).slice(-4);
+    const hasYdoItem = pInfo.kayitlar.some((r) => r.tur === 'ydo' || r.tur === 'bilgi');
+    const title = pInfo.isOto ? '₺ Tahmini Parasal Değerler' : '₺ Güncel Parasal Değerler';
+
+    const yearBarHtml = hasYdoItem ? `<div class="parasal-year-bar">${
+      yillar.map((y) => `<button type="button" class="py-btn${y === hedefYil ? ' is-on' : ''}" data-pyil="${y}">${y}</button>`).join('')
+    }</div>` : '';
+
+    const itemsHtml = pInfo.kayitlar.map((r) => {
+      const tb = _turEtiketi(r);
+      const calc = PR.parasalHesapla(r, hedefYil, ydo);
+      const nextYil = hedefYil + 1;
+      const oranStr = ydo[hedefYil];
+      const nextCalc = (r.tur === 'ydo' && oranStr != null) ? PR.parasalHesapla(r, nextYil, ydo) : null;
+      const warnDate = PR.parasalDegisimUyarisi(a, r);
+
+      if (r.tur === 'bilgi') {
+        const siblings = kayitlar.filter((x) => x.kanun === String(law.no) && x.madde !== r.madde && x.tur === 'ydo');
+        const sibHtml = siblings.length ? `<div class="parasal-summary-list">${
+          siblings.map((s) => {
+            const sc = PR.parasalHesapla(s, hedefYil, ydo);
+            if (compact) {
+              return `<div class="parasal-summary-row" data-peek-self="${esc(s.madde)}">
+                <span><b>${esc(etiket(s.madde))}</b> · ${esc(s.etiket)}</span>
+                <span style="font-weight:700;color:var(--g);white-space:nowrap">${esc(PR.tlBicim(sc.val))}</span>
+              </div>`;
+            }
+            return `<a class="parasal-summary-row" href="${L(law.f, s.madde)}">
+              <span><b>${esc(etiket(s.madde))}</b> · ${esc(s.etiket)}</span>
+              <span style="font-weight:700;color:var(--g);white-space:nowrap">${esc(PR.tlBicim(sc.val))}</span>
+            </a>`;
+          }).join('')
+        }</div>` : '';
+        return `<div class="parasal-item">
+          <div class="parasal-item-top">
+            <span class="parasal-item-title">${esc(r.etiket)}</span>
+            <span class="parasal-type-badge">${esc(hedefYil)} Özeti</span>
+          </div>
+          <div class="parasal-meta">${esc(r.dayanak)}${r.esas_tarih ? ` · <b>Esas tarih:</b> ${esc(r.esas_tarih)}` : ''}</div>
+          ${r.not ? `<div class="parasal-meta">${esc(r.not)}</div>` : ''}
+          ${sibHtml}
+        </div>`;
+      }
+
+      const mainTxt = calc.val != null
+        ? `${r.tur === 'ydo' ? `${hedefYil}: ` : ''}${PR.tlBicim(calc.val)}`
+        : (calc.durum === 'gecmis_yok' ? `${hedefYil}: Baz yılı (${r.baz_yil}) öncesi` : 'Metin/Tebliğ esaslı');
+      const nextHtml = (nextCalc && nextCalc.val != null)
+        ? `<span class="parasal-amt-next">${nextYil} (YDO %${PR.fmtOran(oranStr)}): ${esc(PR.tlBicim(nextCalc.val))}</span>`
+        : '';
+
+      return `<div class="parasal-item">
+        <div class="parasal-item-top">
+          <span class="parasal-item-title">${esc(r.etiket)}</span>
+          <span class="parasal-type-badge ${tb.cls}">${esc(tb.text)}</span>
+        </div>
+        <div class="parasal-amounts">
+          <span class="parasal-amt-main${calc.val == null || r.tur !== 'ydo' ? ' is-muted' : ''}">${esc(mainTxt)}</span>
+          ${nextHtml}
+        </div>
+        <div class="parasal-meta">${esc(r.dayanak)}${r.esas_tarih ? ` · <b>Esas tarih:</b> ${esc(r.esas_tarih)}` : ''}</div>
+        ${r.not ? `<div class="parasal-meta">${esc(r.not)}</div>` : ''}
+        ${warnDate ? `<div class="parasal-warn">⚠ Bu maddede ${esc(warnDate)} tarihli değişiklik var; güncel metni kontrol ediniz.</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const footerNote = pInfo.isOto
+      ? `<div class="parasal-meta" style="margin-top:8px">5326 m.17/7 ve değişiklik tarihine göre otomatik tahmin edilmiştir; resmî tebliğ ile teyit ediniz.</div>`
+      : '';
+
+    return `
+      <section class="sub-card parasal-card" id="${compact ? 'parasal-peek-section' : 'parasal-section'}">
+        <div class="sub-card-hd">
+          <div class="parasal-head-left">
+            <span>${title}</span>
+            ${yearBarHtml}
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost" data-open-parasal="${esc(law.no)}">Tüm Tablo →</button>
+        </div>
+        ${itemsHtml}
+        ${footerNote}
+      </section>`;
+  }
+
   // ---- Madde / Dış Kanun Önizleme (Peek Sheet) ----
   async function openArticlePeek(targetLawNoOrSlug, targetKey, isSlug = false) {
     openSheet({
@@ -589,12 +696,21 @@
     }
     const a = law.arts[idx];
     const hasLocal = (k) => law.idx[k] != null;
-    const kwOn = cfg().kwOn;
+    const c = cfg();
+    const kwOn = c.kwOn;
+    const merged = PR ? PR.getMergedData() : null;
+    const hedefYil = PR ? PR.aktifYil(c.parasalYil) : new Date().getFullYear();
+    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga);
+    const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
+    const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
+    const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, true) : '';
+
     const bodyHtml = `
       ${a.sec.length ? `<div class="art-crumb">${esc(a.sec.join(' › '))}</div>` : ''}
       <div class="art-body" style="font-size:calc(var(--read-size) - 1px)">
-        ${a.paras.map((p) => renderPara(p, { selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn })).join('')}
+        ${a.paras.map((p, pi) => renderPara(p, { selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null })).join('')}
       </div>
+      ${parasalHtml}
       ${a.fns.filter((n) => law.fn[n]).length ? `
         <div class="sub-card" style="margin-top:14px">
           <div class="sub-card-hd">Dipnotlar</div>
@@ -613,6 +729,26 @@
         $('#sh-peek-go', foot).onclick = () => { closeSheet(); location.hash = L(law.f, a.k); };
         $('#sh-peek-cp', foot).onclick = () => navigator.clipboard.writeText(`${trTitle(law.t)} ${etiket(a.k)}\n\n${a.paras.join('\n')}`).then(() => toast('Kopyalandı'));
         body.onclick = (e) => {
+          const py = e.target.closest('[data-pyil]');
+          if (py) {
+            localStorage.setItem('parasalYil', py.dataset.pyil);
+            openArticlePeek(law.f, a.k, true);
+            return;
+          }
+          const op = e.target.closest('[data-open-parasal]');
+          if (op) {
+            closeSheet();
+            location.hash = '#/parasal/' + encodeURIComponent(op.dataset.openParasal);
+            return;
+          }
+          const ps = e.target.closest('[data-peek-self]');
+          if (ps) { openArticlePeek(law.f, ps.dataset.peekSelf, true); return; }
+          const pm = e.target.closest('[data-parasal]');
+          if (pm) {
+            const sec = $('#parasal-peek-section', body);
+            if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return;
+          }
           const xr = e.target.closest('a.xref');
           if (xr) {
             e.preventDefault();
@@ -630,11 +766,11 @@
   // ---- Hızlı Erişim / Komut Paleti (⚡) ----
   function openQuickJump() {
     const placeholder = curLaw && (curView === 'a' || curView === 'l')
-      ? `Madde (17, 17/2, ek1), kanun (tck 81, cbk 1) veya kelime…`
-      : `Kanun, CBK veya madde: iyuk 17, cbk 1, humk 10…`;
+      ? `Madde (17, 17/2, ek1), parasal, kanun (tck 81, cbk 1)…`
+      : `Kanun, CBK, parasal veya madde: iyuk 17, parasal hmk…`;
     openSheet({
       title: 'Hızlı Erişim',
-      subtitle: curLaw && (curView === 'a' || curView === 'l') ? `Açık: ${badgeInfo(curLaw).text} · ${trTitle(curLaw.t)}` : 'Kanun, CBK, eski kanun veya madde yazın',
+      subtitle: curLaw && (curView === 'a' || curView === 'l') ? `Açık: ${badgeInfo(curLaw).text} · ${trTitle(curLaw.t)}` : 'Kanun, CBK, eski kanun, parasal sınır veya madde yazın',
       modal: true,
       bodyHtml: `
         <form id="qj-form" class="input-box" style="margin-bottom:12px">
@@ -652,6 +788,11 @@
           const val = inp.value.trim();
           let html = '';
           if (!val) {
+            html += `<div class="chip-row" style="margin-bottom:10px">
+              <a class="chip chip-money" data-go="#/parasal"><b>₺</b> Parasal Sınırlar &amp; YDO</a>
+              <a class="chip" data-go="#/parasal/ydo"><b>%</b> YDO Tablosu</a>
+              <a class="chip" data-go="#/parasal/hesap"><b>∑</b> YDO Hesaplayıcı</a>
+            </div>`;
             if (recents.length) {
               html += '<div class="sec-label">Son Gezilenler</div><div class="card-list">' +
                 recents.slice(0, 8).map((r) => `<a class="list-item" data-go="${esc(L(r.f, r.k))}"><span class="item-no">${esc(r.badge || NO_TO_AB[r.no] || r.no || 'MD')}</span><div class="item-body"><div class="item-title">${esc(r.label)}</div><span class="item-sub">${esc(trTitle(r.lawTitle))}</span></div></a>`).join('') +
@@ -663,13 +804,16 @@
                 favList.map((x) => `<a class="chip" data-go="${esc(L(x.k))}"><b>${esc(badgeInfo(x).text)}</b> ${esc(trTitle(x.title).slice(0, 24))}</a>`).join('') +
                 '</div>';
             }
-            res.innerHTML = html || '<p style="color:var(--mut)">Örnek: <b>iyuk 17</b>, <b>tck 81/2</b>, <b>cbk 1</b>, <b>humk</b></p>';
+            res.innerHTML = html || '<p style="color:var(--mut)">Örnek: <b>iyuk 17</b>, <b>tck 81/2</b>, <b>parasal hmk</b>, <b>cbk 1</b></p>';
             return;
           }
 
           const jump = parseQueryJump(val);
           if (jump) {
-            if (jump.type === 'art') {
+            if (jump.type === 'parasal') {
+              const pSub = jump.law ? trTitle(jump.law.title) : (jump.sub === 'ydo' ? 'VUK Mük. m.298 oranları' : jump.sub === 'hesap' ? 'Ardışık YDO hesaplayıcı' : 'Tüm ana kanunlar');
+              html += `<a class="list-item is-active" data-jump="1"><span class="item-no">₺ Git</span><div class="item-body"><div class="item-title">Parasal Sınırlar &amp; YDO${jump.sub ? ` (${esc(jump.sub.toUpperCase())})` : ''}</div><span class="item-sub">${esc(pSub)}</span></div></a>`;
+            } else if (jump.type === 'art') {
               const tTitle = jump.law ? trTitle(jump.law.title) : trTitle(curLaw.t);
               const fkTxt = jump.fk ? ` · ${jump.fk}. fıkra` : '';
               html += `<a class="list-item is-active" data-jump="1"><span class="item-no">⚡ Git</span><div class="item-body"><div class="item-title">${esc(etiket(jump.k))}${esc(fkTxt)}</div><span class="item-sub">${esc(tTitle)}</span></div></a>`;
@@ -681,7 +825,7 @@
             }
           }
 
-          if (curLaw && (curView === 'a' || curView === 'l') && val.length >= 2 && (!jump || jump.type !== 'law')) {
+          if (curLaw && (curView === 'a' || curView === 'l') && val.length >= 2 && (!jump || (jump.type !== 'law' && jump.type !== 'parasal'))) {
             const nq = norm(val);
             const hits = [];
             for (const a of curLaw.arts) {
@@ -723,7 +867,8 @@
           const jump = parseQueryJump(val);
           if (jump) {
             closeSheet();
-            if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
+            if (jump.type === 'parasal') location.hash = '#/parasal' + (jump.sub ? '/' + encodeURIComponent(jump.sub) : '');
+            else if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
             else if (jump.type === 'law') location.hash = L(jump.law.k);
             else if (jump.type === 'law-search') location.hash = L(jump.law.k, '', jump.q);
             return;
@@ -1197,7 +1342,7 @@
           <input id="fq" type="search" autocomplete="off" placeholder="Kanun, CBK veya madde: iyuk 17, cbk 1, humk…">
           <button class="btn btn-primary btn-sm" type="submit">Aç</button>
         </form>
-        <div class="hero-hint">Örnek: <code>iyuk 17</code> · <code>tck 81/2</code> · <code>cbk 1</code> · <code>humk</code></div>
+        <div class="hero-hint">Örnek: <code>iyuk 17</code> · <code>tck 81/2</code> · <code>parasal</code> · <code>cbk 1</code></div>
       </div>
       <div id="home-top"></div>
       <div class="tabs" id="home-tabs">
@@ -1217,6 +1362,22 @@
       let topHtml = '';
 
       if (!raw) {
+        if (PR) {
+          const merged = PR.getMergedData();
+          const hy = PR.aktifYil(cfg().parasalYil);
+          const oranN = merged.ydo[hy];
+          const subTxt = oranN != null
+            ? `${hy} sınırları ve ${hy + 1} (YDO %${PR.fmtOran(oranN)}) tahminleri · İPC & Hesaplayıcı`
+            : `${hy} güncel sınırları, İPC tablosu & YDO hesaplayıcı`;
+          topHtml += `<a class="parasal-home-banner" href="#/parasal">
+            <span class="parasal-home-icon">₺</span>
+            <div class="parasal-home-body">
+              <div class="parasal-home-title">Parasal Sınırlar &amp; Yeniden Değerleme</div>
+              <div class="parasal-home-sub">${esc(subTxt)}</div>
+            </div>
+            <span class="item-meta">Aç ›</span>
+          </a>`;
+        }
         if (recents.length) {
           topHtml += `<div class="sec-label"><span>Son Açılanlar</span></div><div class="chip-row">` +
             recents.slice(0, 10).map((r) => `<a class="chip" href="${L(r.f, r.k)}"><b>${esc(r.badge || NO_TO_AB[r.no] || r.no || 'MD')}</b> ${esc(r.label)}</a>`).join('') +
@@ -1236,7 +1397,12 @@
         }
       } else {
         const jump = parseQueryJump(raw);
-        if (jump && jump.type === 'art') {
+        if (jump && jump.type === 'parasal') {
+          topHtml += `<a class="list-item is-active" style="margin-bottom:10px" href="#/parasal${jump.sub ? '/' + encodeURIComponent(jump.sub) : ''}">
+            <span class="item-no">₺ Git</span>
+            <div class="item-body"><div class="item-title">Parasal Sınırlar &amp; YDO${jump.sub ? ` (${esc(jump.sub.toUpperCase())})` : ''}</div><span class="item-sub">${esc(jump.law ? trTitle(jump.law.title) : 'Tablo ve hesaplayıcıyı aç')}</span></div>
+          </a>`;
+        } else if (jump && jump.type === 'art') {
           const bi = badgeInfo(jump.law);
           topHtml += `<a class="list-item is-active" style="margin-bottom:10px" href="${L(jump.f, jump.k, '', jump.fk)}">
             <span class="item-no">⚡ Git</span>
@@ -1297,7 +1463,8 @@
       const raw = $('#fq').value.trim();
       const jump = parseQueryJump(raw);
       if (jump) {
-        if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
+        if (jump.type === 'parasal') location.hash = '#/parasal' + (jump.sub ? '/' + encodeURIComponent(jump.sub) : '');
+        else if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
         else if (jump.type === 'law') location.hash = L(jump.law.k);
         else if (jump.type === 'law-search') location.hash = L(jump.law.k, '', jump.q);
         return;
@@ -1321,10 +1488,12 @@
     const fid = favIdOf(law);
     const isFav = () => Boolean(fid) && getFavs().includes(fid);
     const fnCount = Object.keys(law.fn).length;
+    const hasParasal = Boolean(PR && !law.mulga && PR.getMergedData().kayitlar.some((r) => r.kanun === String(law.no)));
 
     v.innerHTML = `
       <div class="law-head-bar">
         <span class="law-stat">${law.arts.length} madde · ${fnCount} dipnot${law.mulga ? ' · Mülga/Eski' : ''}</span>
+        ${hasParasal ? `<a class="btn btn-sm" href="#/parasal/${esc(law.no)}" style="text-decoration:none;color:var(--g)">₺ Parasal</a>` : ''}
         ${fid ? `<button class="btn btn-sm" id="fav-btn">${isFav() ? '★ Sık Kullanılan' : '☆ Sık Kullan'}</button>` : ''}
         ${law.genelFns.length ? `<button class="btn btn-sm" id="gen-fn-btn">Genel Dipnot (${law.genelFns.length})</button>` : ''}
       </div>
@@ -1467,7 +1636,14 @@
     const uh = hl[mk] || [];
     const artNotes = notes[mk] || [];
     const hasLocal = (key) => law.idx[key] != null;
-    const kwOn = cfg().kwOn;
+    const c = cfg();
+    const kwOn = c.kwOn;
+    const merged = PR ? PR.getMergedData() : null;
+    const hedefYil = PR ? PR.aktifYil(c.parasalYil) : new Date().getFullYear();
+    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga);
+    const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
+    const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
+    const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, false) : '';
 
     const outgoing = maddeAtiflari(a, law.no, hasLocal);
     const extLaws = ilgiliKanunlar(a, law.no);
@@ -1479,6 +1655,13 @@
     const chips = [];
     if (fk != null) {
       chips.push(`<button class="chip chip-fn" id="toggle-focus">${focusActive ? `Odak: ${fk}. fıkra (Tümünü göster)` : `${fk}. fıkraya odaklan`}</button>`);
+    }
+    if (parasalOn && pInfo.kayitlar.length) {
+      const firstRec = pInfo.kayitlar.find((r) => r.baz_tutar != null) || pInfo.kayitlar[0];
+      const fc = PR.parasalHesapla(firstRec, hedefYil, merged.ydo);
+      const pPrefix = firstRec.tur === 'ydo' ? `${hedefYil}: ` : (firstRec.tur === 'sabit' ? 'Sabit ' : '');
+      const pLbl = fc.val != null ? `₺ ${pPrefix}${PR.tlBicim(fc.val)}${pInfo.kayitlar.length > 1 ? ` (+${pInfo.kayitlar.length - 1})` : ''}` : '₺ Parasal bilgi';
+      chips.push(`<button class="chip chip-money" id="jump-parasal-btn">${esc(pLbl)}</button>`);
     }
     for (const r of outgoing.slice(0, 6)) {
       if (r.ext) {
@@ -1499,7 +1682,7 @@
     const sonDegText = a.sondeg ? `Son değişiklik: ${a.sondeg.slice(6, 8)}.${a.sondeg.slice(4, 6)}.${a.sondeg.slice(0, 4)}` : '';
 
     const parasHtml = a.paras.map((p, pi) => {
-      let h = renderPara(p, { q, uh, selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn });
+      let h = renderPara(p, { q, uh, selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null });
       if (fk != null && focusActive && fMap) {
         const isHit = fMap[pi] && fMap[pi][0] === fk;
         h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
@@ -1550,6 +1733,7 @@
         ${chips.length ? `<div class="art-connections"><div class="chip-row">${chips.join('')}</div></div>` : ''}
         <div class="art-body" id="art-body">${parasHtml}</div>
       </article>
+      ${parasalHtml}
       ${notesHtml}
       ${fnHtml}`;
 
@@ -1603,8 +1787,29 @@
     }
     if ($('#open-in-btn')) $('#open-in-btn').onclick = () => openConnectionsSheet(law, a);
     if ($('#jump-fn-btn')) $('#jump-fn-btn').onclick = () => $('#fn-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if ($('#jump-parasal-btn')) $('#jump-parasal-btn').onclick = () => {
+      const sec = $('#parasal-section');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
 
     v.onclick = (e) => {
+      const py = e.target.closest('[data-pyil]');
+      if (py) {
+        localStorage.setItem('parasalYil', py.dataset.pyil);
+        renderArticle(law, k, q, fk);
+        return;
+      }
+      const op = e.target.closest('[data-open-parasal]');
+      if (op) {
+        location.hash = '#/parasal/' + encodeURIComponent(op.dataset.openParasal);
+        return;
+      }
+      const pm = e.target.closest('[data-parasal]');
+      if (pm && !getSelection().toString().trim()) {
+        const sec = $('#parasal-section');
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
       const editBtn = e.target.closest('[data-edit-note]');
       if (editBtn) { openNoteEditor(law.f, a.k, '', parseFloat(editBtn.dataset.editNote)); return; }
       const ps = e.target.closest('[data-peek-self]');
@@ -1693,6 +1898,410 @@
     sb.hidden = !(curView === 'a' && getSelection().toString().trim().length > 2 && sheetRoot.hidden);
   });
 
+  // ---- Parasal Sınırlar, YDO Oranları & Hesaplayıcı Ekranı ----
+  let parasalSearchQuery = '';
+
+  function openAddParasalModal(onSaved) {
+    const c = cfg();
+    const merged = PR.getMergedData();
+    const defYil = PR.aktifYil(c.parasalYil);
+    openSheet({
+      title: 'Özel Parasal Sınır Ekle',
+      subtitle: 'Tarayıcıda saklanır; ilgili kanun maddesinde otomatik görünür',
+      modal: true,
+      bodyHtml: `
+        <form id="pr-add-form" style="display:grid;gap:9px">
+          <div class="calc-grid">
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Kanun (no veya kısaltma)</div>
+              <input id="pa-law" class="field" placeholder="ör. tmk, 4721, hmk" required>
+            </div>
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Madde No</div>
+              <input id="pa-mad" class="field" placeholder="ör. 175, ek1, 42/a" required>
+            </div>
+          </div>
+          <div>
+            <div class="sec-label" style="margin:0 0 4px">Konu / Etiket</div>
+            <input id="pa-lbl" class="field" placeholder="ör. Sözleşme sınırı" required>
+          </div>
+          <div class="calc-grid">
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Baz Yıl</div>
+              <input id="pa-yil" type="number" class="field" value="${defYil}" min="2014" max="2040" required>
+            </div>
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Tutar (TL veya alt-üst)</div>
+              <input id="pa-amt" class="field" placeholder="ör. 30000 veya 500-5000" required>
+            </div>
+          </div>
+          <div class="calc-grid">
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Artış Türü</div>
+              <select id="pa-tur" class="field">
+                <option value="ydo">YDO ile artar</option>
+                <option value="sabit">Sabit (artmaz)</option>
+              </select>
+            </div>
+            <div>
+              <div class="sec-label" style="margin:0 0 4px">Yuvarlama Kuralı</div>
+              <select id="pa-yuv" class="field">
+                <option value="1000">1.000 TL altına ↓</option>
+                <option value="1">1 TL altına ↓</option>
+                <option value="0">Yuvarlamasız</option>
+              </select>
+            </div>
+          </div>
+        </form>`,
+      footHtml: '<button class="btn" id="pa-cancel">Vazgeç</button><button class="btn btn-primary" id="pa-save">Kaydet</button>',
+      onMount: (body, foot) => {
+        $('#pa-cancel', foot).onclick = closeSheet;
+        const submit = () => {
+          const rawLaw = $('#pa-law', body).value.trim();
+          const rawMad = $('#pa-mad', body).value.trim();
+          const lbl = $('#pa-lbl', body).value.trim();
+          const byil = parseInt($('#pa-yil', body).value, 10) || defYil;
+          const rawAmt = $('#pa-amt', body).value.trim().replace(/\./g, '');
+          const tur = $('#pa-tur', body).value;
+          const yuv = parseInt($('#pa-yuv', body).value, 10) || 0;
+
+          const resolved = resolveLawToken(rawLaw, allDocuments());
+          const kanunNo = resolved ? String(resolved.no) : (rawLaw.match(/^\d+$/) ? rawLaw : '');
+          const madKey = anahtar(rawMad) || PR.trLower(rawMad);
+          let tutar = null;
+          const rm = rawAmt.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+          if (rm) tutar = [parseInt(rm[1], 10), parseInt(rm[2], 10)];
+          else if (/^\d+$/.test(rawAmt)) tutar = parseInt(rawAmt, 10);
+
+          if (!kanunNo || !madKey || !lbl || tutar == null) {
+            toast('Kanun, madde, etiket ve geçerli tutar giriniz');
+            return;
+          }
+          PR.addUserRecord({
+            kanun: kanunNo,
+            madde: madKey,
+            kod: 'ozel_' + Date.now().toString(36),
+            etiket: lbl,
+            tur,
+            baz_yil: byil,
+            baz_tutar: tutar,
+            yuvarla: tur === 'sabit' ? 0 : yuv,
+          });
+          closeSheet();
+          toast('Özel parasal kayıt eklendi');
+          if (onSaved) onSaved(merged);
+        };
+        $('#pa-save', foot).onclick = submit;
+        $('#pa-add-form', body).onsubmit = (e) => { e.preventDefault(); submit(); };
+        setTimeout(() => $('#pa-law', body).focus(), 40);
+      },
+    });
+  }
+
+  async function renderParasalView(filterLawNo = '', initialTab = 'sinirlar') {
+    curView = 'p';
+    nv.hidden = true;
+    sb.hidden = true;
+    setHeader('Parasal Sınırlar & YDO', '₺ YDO', () => { location.hash = '#/parasal'; });
+    if (!PR) {
+      v.innerHTML = '<div class="empty-state"><h2>Modül yüklenemedi</h2></div>';
+      return;
+    }
+
+    let activeTab = initialTab || 'sinirlar';
+    let activeLaw = filterLawNo ? String(filterLawNo) : '';
+
+    const openParasalArticle = async (kanunNo, maddeKey) => {
+      if (!catalog.length) await fetchCatalog(true);
+      const item = pickDoc(kanunNo, allDocuments(), 'KANUN');
+      if (!item) {
+        toast(`${kanunNo} sayılı Kanun katalogda bulunamadı`);
+        return;
+      }
+      location.hash = L(item.k, maddeKey);
+    };
+
+    const drawView = () => {
+      const c = cfg();
+      const merged = PR.getMergedData();
+      const { ydo, teblig, kayitlar } = merged;
+      const userData = PR.getUserData();
+      const yillar = PR.mevcutYillar(ydo);
+      const hedefYil = PR.aktifYil(c.parasalYil);
+
+      v.innerHTML = `
+        <div class="tabs" id="pr-tabs">
+          <button class="tab-btn${activeTab === 'sinirlar' ? ' is-on' : ''}" data-pt="sinirlar">Sınırlar &amp; Cezalar</button>
+          <button class="tab-btn${activeTab === 'ydo' ? ' is-on' : ''}" data-pt="ydo">YDO Oranları</button>
+          <button class="tab-btn${activeTab === 'hesap' ? ' is-on' : ''}" data-pt="hesap">Hesaplayıcı</button>
+        </div>
+        <div id="pr-pane"></div>`;
+
+      $('#pr-tabs').onclick = (e) => {
+        const b = e.target.closest('[data-pt]');
+        if (!b) return;
+        activeTab = b.dataset.pt;
+        drawView();
+      };
+
+      const pane = $('#pr-pane');
+
+      if (activeTab === 'sinirlar') {
+        const lawNos = [];
+        for (const r of kayitlar) {
+          if (!lawNos.includes(r.kanun)) lawNos.push(r.kanun);
+        }
+        const yilSecHtml = `<div class="parasal-toolbar">
+          <div class="parasal-year-bar">
+            ${yillar.map((y) => `<button type="button" class="py-btn${y === hedefYil ? ' is-on' : ''}" data-pyil="${y}">${y}</button>`).join('')}
+          </div>
+          <button type="button" class="btn btn-sm" id="pr-add-btn" style="margin-left:auto">+ Özel Sınır</button>
+        </div>`;
+
+        const lawChipsHtml = `<div class="chip-row" id="pr-law-chips" style="margin-bottom:8px">
+          <button type="button" class="chip${!activeLaw ? ' is-on' : ''}" data-plaw="" style="${!activeLaw ? 'border-color:var(--ac);background:var(--ac-soft)' : ''}">Tümü (${kayitlar.length})</button>
+          ${lawNos.map((no) => {
+            const on = activeLaw === no;
+            return `<button type="button" class="chip${on ? ' is-on' : ''}" data-plaw="${esc(no)}" style="${on ? 'border-color:var(--ac);background:var(--ac-soft)' : ''}"><b>${esc(PR.kanunKisaAd(no))}</b></button>`;
+          }).join('')}
+        </div>`;
+
+        pane.innerHTML = `
+          ${yilSecHtml}
+          <div class="input-box" style="margin-bottom:10px">
+            ${IC.search}
+            <input id="pr-q" type="search" autocomplete="off" placeholder="Sınır, ceza veya madde ara (istinaf, senet, 341, ipc…)" value="${esc(parasalSearchQuery)}">
+          </div>
+          ${lawChipsHtml}
+          <div id="pr-list"></div>`;
+
+        const drawList = () => {
+          const toks = trDusur(parasalSearchQuery).split(/\s+/).filter(Boolean);
+          const list = kayitlar.filter((r) => {
+            if (activeLaw && r.kanun !== activeLaw) return false;
+            if (!toks.length) return true;
+            const hay = trDusur(`${r.kanun} ${PR.kanunKisaAd(r.kanun)} ${r.madde} ${r.etiket} ${r.dayanak} ${r.not}`);
+            return toks.every((t) => hay.includes(t));
+          });
+
+          if (!list.length) {
+            $('#pr-list').innerHTML = '<div class="empty-state"><h2>Eşleşen kayıt yok</h2><p>Farklı bir kanun filtresi veya arama terimi deneyin.</p></div>';
+            return;
+          }
+
+          const nextYil = hedefYil + 1;
+          const nextOran = ydo[hedefYil];
+
+          $('#pr-list').innerHTML = '<div class="card-list">' + list.map((r) => {
+            const tb = _turEtiketi(r);
+            const calc = PR.parasalHesapla(r, hedefYil, ydo);
+            const nextCalc = (r.tur === 'ydo' && nextOran != null) ? PR.parasalHesapla(r, nextYil, ydo) : null;
+            const isFixed = r.tur !== 'ydo';
+            const valHtml = calc.val != null
+              ? `<div class="parasal-row-main${isFixed ? ' is-fixed' : ''}">${esc(PR.tlBicim(calc.val))}</div>`
+              : `<div class="parasal-row-main is-fixed">${esc(tb.text)}</div>`;
+            const nextHtml = (nextCalc && nextCalc.val != null)
+              ? `<div class="parasal-row-next">${nextYil}: ${esc(PR.tlBicim(nextCalc.val))}</div>`
+              : '';
+            const delBtn = r.kaynak === 'kullanici'
+              ? `<button type="button" class="btn btn-sm btn-ghost" data-del-rec="${esc(r.kanun)}|${esc(r.madde)}|${esc(r.kod)}" style="color:var(--r);margin-top:4px">Sil</button>`
+              : '';
+
+            return `<div class="parasal-grid-row" data-go-art="${esc(r.kanun)}|${esc(r.madde)}">
+              <div class="item-body">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:2px">
+                  <span class="law-badge">${esc(PR.kanunKisaAd(r.kanun))}</span>
+                  <span class="item-no" style="min-width:auto">m.${esc(r.madde)}</span>
+                  <span class="parasal-type-badge ${tb.cls}">${esc(tb.text)}</span>
+                  ${r.kaynak === 'kullanici' ? '<span class="parasal-type-badge is-oto">Özel</span>' : ''}
+                </div>
+                <div class="item-title">${esc(r.etiket)}</div>
+                <span class="item-sub">${esc(r.dayanak)}${r.esas_tarih ? ` · ${esc(r.esas_tarih)}` : ''}</span>
+              </div>
+              <div class="parasal-row-vals">
+                ${valHtml}
+                ${nextHtml}
+                ${delBtn}
+              </div>
+            </div>`;
+          }).join('') + '</div>';
+        };
+
+        pane.onclick = (e) => {
+          const py = e.target.closest('[data-pyil]');
+          if (py) { localStorage.setItem('parasalYil', py.dataset.pyil); drawView(); return; }
+          const pl = e.target.closest('[data-plaw]');
+          if (pl) { activeLaw = pl.dataset.plaw; drawView(); return; }
+          const del = e.target.closest('[data-del-rec]');
+          if (del) {
+            e.stopPropagation();
+            const [kn, md, kd] = del.dataset.delRec.split('|');
+            PR.deleteUserRecord(kn, md, kd);
+            toast('Özel kayıt silindi');
+            drawView();
+            return;
+          }
+          const row = e.target.closest('[data-go-art]');
+          if (row) {
+            const [kn, md] = row.dataset.goArt.split('|');
+            openParasalArticle(kn, md);
+          }
+        };
+        $('#pr-add-btn').onclick = () => openAddParasalModal(() => drawView());
+        $('#pr-q').oninput = (e) => { parasalSearchQuery = e.target.value; drawList(); };
+        drawList();
+      } else if (activeTab === 'ydo') {
+        const ydoKeys = Object.keys(ydo).map((x) => parseInt(x, 10)).sort((a, b) => a - b);
+        const nextMissingYil = (ydoKeys.length ? ydoKeys[ydoKeys.length - 1] : 2026) + 1;
+
+        pane.innerHTML = `
+          <div class="setting-card">
+            <h3>Yeni YDO Oranı Ekle / Güncelle</h3>
+            <p class="setting-desc">VUK Mük. m.298 uyarınca Y yılı YDO'su Y+1 yılı parasal sınırlarını belirler.</p>
+            <form id="ydo-form" style="display:grid;gap:8px">
+              <div class="calc-grid">
+                <input id="ydo-y" type="number" class="field" placeholder="Yıl (ör. ${nextMissingYil})" value="${nextMissingYil}" min="2000" max="2050" required>
+                <input id="ydo-o" class="field" placeholder="Oran % (ör. 20,00)" required>
+              </div>
+              <div style="display:flex;gap:8px">
+                <input id="ydo-t" class="field" placeholder="Resmî tebliğ notu (isteğe bağlı)">
+                <button class="btn btn-primary" type="submit" style="white-space:nowrap">Kaydet</button>
+              </div>
+            </form>
+          </div>
+          <div class="setting-card" style="overflow-x:auto">
+            <h3>Yeniden Değerleme Oranları</h3>
+            <table class="ydo-table">
+              <thead><tr><th>YDO Yılı</th><th>Oran</th><th>Sınır Yılı</th><th>Tebliğ / Kaynak</th><th></th></tr></thead>
+              <tbody>
+                ${ydoKeys.map((y) => {
+                  const isCustom = Object.prototype.hasOwnProperty.call(userData.ydo || {}, String(y));
+                  return `<tr>
+                    <td><b>${y}</b></td>
+                    <td class="ydo-rate">%${esc(PR.fmtOran(ydo[y]))}</td>
+                    <td>${y + 1}</td>
+                    <td>${esc(teblig[y] || 'Resmî VUK')}${isCustom ? ' <span class="parasal-type-badge is-oto">Özel</span>' : ''}</td>
+                    <td>${isCustom ? `<button type="button" class="btn btn-sm btn-ghost" data-del-ydo="${y}" style="color:var(--r)">Sil</button>` : ''}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>`;
+
+        $('#ydo-form').onsubmit = (e) => {
+          e.preventDefault();
+          const y = $('#ydo-y').value.trim();
+          const o = $('#ydo-o').value.trim();
+          const tb = $('#ydo-t').value.trim();
+          if (!PR.saveUserYdo(y, o, tb)) {
+            toast('Geçerli yıl ve yüzde oranı giriniz');
+            return;
+          }
+          toast(`YDO ${y} = %${o.replace('.', ',')} kaydedildi (${Number(y) + 1} sınırları hesaplanabilir)`);
+          drawView();
+        };
+        pane.onclick = (e) => {
+          const del = e.target.closest('[data-del-ydo]');
+          if (del) {
+            PR.deleteUserYdo(del.dataset.delYdo);
+            toast(`${del.dataset.delYdo} özel YDO kaydı silindi`);
+            drawView();
+          }
+        };
+      } else {
+        const ydoYears = Object.keys(ydo).map((x) => parseInt(x, 10)).sort((a, b) => a - b);
+        const minY = ydoYears.length ? ydoYears[0] : 2014;
+        const maxBaz = ydoYears.length ? ydoYears[ydoYears.length - 1] : 2026;
+        const maxHedef = maxBaz + 1;
+        const fromOpts = [];
+        for (let y = minY; y <= maxBaz; y++) fromOpts.push(y);
+        const toOpts = [];
+        for (let y = minY + 1; y <= maxHedef; y++) toOpts.push(y);
+
+        pane.innerHTML = `
+          <div class="setting-card">
+            <h3>Ardışık YDO Sınır Hesaplayıcı</h3>
+            <p class="setting-desc">Kanuni usule göre her yılın tutarı bir önceki yılın yuvarlanmış değeri üzerinden hesaplanır.</p>
+            <div class="calc-grid">
+              <div>
+                <div class="sec-label" style="margin:0 0 4px">Başlangıç Tutarı (TL)</div>
+                <input id="calc-amt" type="number" class="field" value="50000" min="1">
+              </div>
+              <div>
+                <div class="sec-label" style="margin:0 0 4px">Yuvarlama (Floor)</div>
+                <select id="calc-round" class="field">
+                  <option value="1000" selected>1.000 TL altı atılır (HMK/İYUK/İİK)</option>
+                  <option value="1">1 TL altı atılır (5326 m.17 İPC)</option>
+                  <option value="0">Yuvarlamasız (tam TL)</option>
+                </select>
+              </div>
+              <div>
+                <div class="sec-label" style="margin:0 0 4px">Baz Yıl</div>
+                <select id="calc-from" class="field">
+                  ${fromOpts.map((y) => `<option value="${y}"${y === 2026 ? ' selected' : ''}>${y}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <div class="sec-label" style="margin:0 0 4px">Hedef Yıl</div>
+                <select id="calc-to" class="field">
+                  ${toOpts.map((y) => `<option value="${y}"${y === Math.min(2027, maxHedef) ? ' selected' : ''}>${y}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div id="calc-out"></div>
+          </div>`;
+
+        const updateCalc = () => {
+          const amt = parseInt($('#calc-amt').value, 10);
+          const by = parseInt($('#calc-from').value, 10);
+          const hy = parseInt($('#calc-to').value, 10);
+          const yuv = parseInt($('#calc-round').value, 10) || 0;
+          const out = $('#calc-out');
+
+          if (!Number.isFinite(amt) || amt <= 0) {
+            out.innerHTML = '<p class="setting-desc">Geçerli bir tutar giriniz.</p>';
+            return;
+          }
+          if (hy < by) {
+            out.innerHTML = '<p class="setting-desc">Hedef yıl baz yıldan küçük olamaz.</p>';
+            return;
+          }
+          const res = PR.hesaplaAdimli(amt, by, hy, yuv, ydo);
+          if (res.eksikYil != null) {
+            out.innerHTML = `<div class="parasal-warn">${res.eksikYil} yılı YDO oranı eksik. "YDO Oranları" sekmesinden ekleyebilirsiniz.</div>`;
+            return;
+          }
+          const stepsHtml = res.steps.length ? `
+            <table class="ydo-table" style="margin-top:8px">
+              <thead><tr><th>Uygulama Yılı</th><th>Kullanılan YDO</th><th>Önceki</th><th>Yeni Tutar</th></tr></thead>
+              <tbody>
+                ${res.steps.map((s) => `<tr>
+                  <td><b>${s.yil}</b></td>
+                  <td>${s.ydoYil} (%${esc(PR.fmtOran(s.oran))})</td>
+                  <td>${esc(PR.tlBicim(s.onceki))}</td>
+                  <td class="ydo-rate">${esc(PR.tlBicim(s.sonuc))}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>` : '';
+          out.innerHTML = `
+            <div class="calc-result">
+              <div style="font-size:12.5px;color:var(--mut)">${by} → ${hy} Hesaplanan Güncel Tutar</div>
+              <div class="calc-result-val">${esc(PR.tlBicim(res.val))}</div>
+            </div>
+            ${stepsHtml}`;
+        };
+
+        ['#calc-amt', '#calc-round', '#calc-from', '#calc-to'].forEach((sel) => {
+          $(sel).oninput = updateCalc;
+          $(sel).onchange = updateCalc;
+        });
+        updateCalc();
+      }
+    };
+
+    drawView();
+  }
+
   // ---- Ayarlar & Hafif Çevrimdışı Paket Yönetimi ----
   async function renderSettings() {
     curView = 's';
@@ -1705,6 +2314,7 @@
     const cbkC = ALL_META.filter((x) => x.type === 'CB_KARARNAME' || x.type === 'KHK').length;
     const mulgaC = ALL_META.filter((x) => x.mulga || x.type === 'MULGA').length;
     const mb = (ALL_META.reduce((s, x) => s + (x.size || 0), 0) / (1024 * 1024)).toFixed(1);
+    const parasalYillar = PR ? PR.mevcutYillar(PR.getMergedData().ydo).slice(-3) : [2025, 2026, 2027];
 
     v.innerHTML = `
       <div class="setting-card">
@@ -1722,6 +2332,19 @@
         <button class="btn${c.kwOn ? ' is-on' : ''}" id="kw-toggle" style="width:100%">
           Hukuki kavram renklendirmesi: ${c.kwOn ? 'Açık' : 'Kapalı'}
         </button>
+      </div>
+
+      <div class="setting-card">
+        <h3>Parasal Sınırlar &amp; YDO</h3>
+        <p class="setting-desc">Madde içinde güncel parasal tutar rozetlerini ve alt özet kutusunu gösterir (${PR ? PR.aktifYil(c.parasalYil) : 'oto'}).</p>
+        <button class="btn${c.parasalOn ? ' is-on' : ''}" id="parasal-toggle" style="width:100%;margin-bottom:10px">
+          Parasal sınır ve İPC gösterimi: ${c.parasalOn ? 'Açık' : 'Kapalı'}
+        </button>
+        <div class="seg-group" id="parasal-yil-seg" style="margin-bottom:10px">
+          <button class="btn${c.parasalYil === 'oto' ? ' is-on' : ''}" data-py="oto">Otomatik</button>
+          ${parasalYillar.map((y) => `<button class="btn${String(c.parasalYil) === String(y) ? ' is-on' : ''}" data-py="${y}">${y}</button>`).join('')}
+        </div>
+        <button class="btn btn-sm" id="open-parasal-btn" style="width:100%">Parasal Sınırlar &amp; YDO Ekranını Aç →</button>
       </div>
 
       <div class="setting-card">
@@ -1776,6 +2399,21 @@
       $('#kw-toggle').textContent = `Hukuki kavram renklendirmesi: ${next ? 'Açık' : 'Kapalı'}`;
       toast(next ? 'Kavram renklendirmesi açıldı' : 'Kavram renklendirmesi kapatıldı');
     };
+    $('#parasal-toggle').onclick = () => {
+      const next = !cfg().parasalOn;
+      localStorage.setItem('parasalOn', next ? '1' : '0');
+      $('#parasal-toggle').classList.toggle('is-on', next);
+      $('#parasal-toggle').textContent = `Parasal sınır ve İPC gösterimi: ${next ? 'Açık' : 'Kapalı'}`;
+      toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
+    };
+    $('#parasal-yil-seg').onclick = (e) => {
+      const b = e.target.closest('[data-py]');
+      if (!b) return;
+      localStorage.setItem('parasalYil', b.dataset.py);
+      $('#parasal-yil-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b));
+      toast(`Parasal hedef yıl: ${b.dataset.py === 'oto' ? 'Otomatik' : b.dataset.py}`);
+    };
+    $('#open-parasal-btn').onclick = () => { location.hash = '#/parasal'; };
 
     const runSync = async (onlyCore) => {
       const repo = $('#rp').value.trim();
@@ -1840,7 +2478,7 @@
     };
 
     $('#bk-export').onclick = () => {
-      const data = { v: 2, exportedAt: new Date().toISOString(), hl, notes, fav: getFavs() };
+      const data = { v: 3, exportedAt: new Date().toISOString(), hl, notes, fav: getFavs(), parasalUser: PR ? PR.getUserData() : null };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1857,6 +2495,7 @@
         if (d.hl) { hl = { ...hl, ...d.hl }; saveHl(); }
         if (d.notes) { notes = { ...notes, ...d.notes }; saveNotes(); }
         if (Array.isArray(d.fav)) setFavs(d.fav);
+        if (PR && d.parasalUser) PR.saveUserData(d.parasalUser);
         toast('Yedek geri yüklendi ✓');
       } catch {
         toast('Geçersiz yedek dosyası');
@@ -1871,6 +2510,11 @@
     const { segs, q, fk } = parseHash();
     if (segs[0] === 'ayar') return renderSettings();
     if (segs[0] === 'defter') return renderNotebook();
+    if (segs[0] === 'parasal') {
+      const sub = (segs[1] || '').toLowerCase();
+      if (sub === 'ydo' || sub === 'hesap') return renderParasalView('', sub);
+      return renderParasalView(segs[1] || '', 'sinirlar');
+    }
     if (segs[0] === 'l' && segs[1]) {
       const law = await loadLaw(segs[1], true);
       if (!law) { toast('Belge yüklenemedi'); return renderHome(); }
@@ -1883,12 +2527,13 @@
   $('#bk').onclick = () => (history.length > 1 && curView !== 'h') ? history.back() : (location.hash = '#/');
   $('#btn-hm').onclick = () => { location.hash = '#/'; };
   $('#btn-qj').onclick = openQuickJump;
+  $('#btn-pr').onclick = () => { location.hash = '#/parasal'; };
   $('#btn-nb').onclick = () => { location.hash = '#/defter'; };
   $('#btn-st').onclick = () => { location.hash = '#/ayar'; };
 
   document.addEventListener('keydown', (e) => {
     const tag = (e.target && e.target.tagName) || '';
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       openQuickJump();
@@ -1901,13 +2546,23 @@
     }
     if (typing || !sheetRoot.hidden) return;
     if (e.key === '/') { e.preventDefault(); openQuickJump(); }
-    else if (curView === 'a' && curLaw) {
+    else if (e.key === 'P') {
+      e.preventDefault();
+      location.hash = (curLaw && (curView === 'a' || curView === 'l')) ? '#/parasal/' + encodeURIComponent(curLaw.no) : '#/parasal';
+    } else if (curView === 'a' && curLaw) {
       if (e.key === 'ArrowLeft') { const b = $('#dk-pv'); if (b) b.click(); }
       else if (e.key === 'ArrowRight') { const b = $('#dk-nx'); if (b) b.click(); }
       else if (e.key === 'b' || e.key === '.') openTocSheet(curLaw, curKey);
       else if (e.key === 't') openHistorySheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
       else if (e.key === 'l') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
       else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);
+      else if (e.key === 'p') {
+        const next = !cfg().parasalOn;
+        localStorage.setItem('parasalOn', next ? '1' : '0');
+        toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
+        const { q: hq, fk: hfk } = parseHash();
+        renderArticle(curLaw, curKey, hq, hfk);
+      }
     }
   });
 

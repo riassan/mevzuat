@@ -56,6 +56,7 @@
     ['kmk', '634', 'KAT MÜLKİYETİ KANUNU'],
     ['cgtik', '5275', 'CEZA VE GÜVENLİK TEDBİRLERİNİN İNFAZI HAKKINDA KANUN'],
     ['pvk', '2559', 'POLİS VAZİFE VE SALAHİYET KANUNU'],
+    ['kab', '5326', 'KABAHATLER KANUNU'],
     ['tckk', '5326', 'KABAHATLER KANUNU'],
     ['not', '1512', 'NOTERLİK KANUNU'],
     ['möhuk', '5718', 'MİLLETLERARASI ÖZEL HUKUK VE USUL HUKUKU HAKKINDA KANUN'],
@@ -270,6 +271,7 @@
     t = t.replace(/\([ \t\n]*(Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)([^()]*)\)/gi,
       (_, a, b) => `(${a}${b.replace(/\s+/g, ' ')})`);
     t = t.replace(new RegExp(`^[ \\t]*(\\**)([${AL}]+(?:[ \\t]+[${AL}]+){0,2})[ \\t]*\\**[ \\t]*\\n+[ \\t]*\\**(${_BIRIM})(?=[ \\t\\n:.\\-–—*]|$)`, 'gmi'), '$1$2 $3');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**)(Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER)\\**[ \\t]*\\n+[ \\t]*\\**(${_MADDE}\\b)`, 'gm'), '$1$2 $3');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*/[ \\t]*(?:\\n+[ \\t]*)?([${AL}]+)(?=[ \\t\\n:\\-–—.*]|$)`, 'gm'), '$1/$2');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?)\\**(?=[ \\t]*\\n+[ \\t]*[-–—:])`, 'gm'), '$1 $2');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*\\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı))`, 'gmi'), '$1 $2');
@@ -1065,9 +1067,9 @@
   }
 
   function renderPara(p, opts) {
-    const { q = '', uh = [], selfNo = '', selfKey = '', hasLocal = null, kwOn = true, fnMap = null } = opts || {};
+    const { q = '', uh = [], selfNo = '', selfKey = '', hasLocal = null, kwOn = true, fnMap = null, parasalSpans = null } = opts || {};
     const refs = paraAtiflar(p, selfNo, selfKey, hasLocal);
-    // Tokenize paragraph into: [plain, note, fn, link]
+    // Tokenize paragraph into: [plain, note, fn, link, parasal]
     const spans = [];
     // Notes
     const noteRx = /\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/g;
@@ -1080,6 +1082,14 @@
     for (const r of refs) {
       if (!spans.some((sp) => r.a < sp.b && r.b > sp.a)) {
         spans.push({ a: r.a, b: r.b, t: 'link', r });
+      }
+    }
+    // Parasal sınırlar / İPC tutarları (note/fn/link ile çakışmadığı yerde)
+    if (Array.isArray(parasalSpans)) {
+      for (const ps of parasalSpans) {
+        if (ps && ps.b > ps.a && !spans.some((sp) => ps.a < sp.b && ps.b > sp.a)) {
+          spans.push({ a: ps.a, b: ps.b, t: 'parasal', ps });
+        }
       }
     }
     spans.sort((x, y) => x.a - y.a);
@@ -1101,6 +1111,13 @@
         } else {
           html += `<a class="xref" data-k="${esc(sp.r.key)}" title="${esc(etiket(sp.r.key))}">${txt}</a>`;
         }
+      } else if (sp.t === 'parasal') {
+        const inner = paint(p.slice(sp.a, sp.b), q, uh, kwOn);
+        const titleAttr = sp.ps.title ? ` title="${esc(sp.ps.title)}"` : '';
+        const badgeHtml = sp.ps.badge
+          ? `<span class="money-pill${sp.ps.isOto ? ' is-oto' : ''}" data-parasal="1"${titleAttr}>${esc(sp.ps.badge)}</span>`
+          : '';
+        html += `<span class="money-hit" data-parasal="1"${titleAttr}>${inner}</span>${badgeHtml}`;
       }
       cur = sp.b;
     }
