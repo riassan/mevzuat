@@ -7,9 +7,9 @@
   const {
     AB, AB_TUR, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
     norm, trDusur, esc, toSup, trTitle,
-    parse, etiket, anahtar, fikraHaritasi,
+    parse, etiket, anahtar, kanunAnahtarCoz, fikraHaritasi,
     maddeAtiflari, ilgiliKanunlar, gelenAtiflar,
-    paint, renderPara, aramaSonuc, eski, degisiklikTablosu,
+    paint, renderPara, renderBlocks, aramaSonuc, eski, degisiklikTablosu,
   } = P;
 
   const $ = (s, ctx = document) => ctx.querySelector(s);
@@ -257,6 +257,12 @@
     return null;
   }
 
+  const _CETVEL_LIST_TERMS = new Set([
+    'cetvel', 'cetveller', 'tarife', 'tarifeler', 'liste', 'listeler',
+    'tablo', 'tablolar', 'cizelge', 'cizelgeler',
+  ]);
+  const isCetvelListQuery = (s) => _CETVEL_LIST_TERMS.has(trDusur(s).trim());
+
   function parseQueryJump(rawInput) {
     const s = rawInput.trim();
     if (!s) return null;
@@ -270,13 +276,18 @@
       return { type: 'parasal', sub: target ? target.no : subTok, law: target || null };
     }
     if (curLaw && (curView === 'a' || curView === 'l')) {
-      const joined = parts.length === 2 && /^(ek|e|geçici|gecici|g|mükerrer|mukerrer)$/i.test(parts[0]) ? parts[0] + parts[1] : s;
-      const fm = joined.match(/^(.+?)\/(\d+)$/);
+      if (isCetvelListQuery(s) && curLaw.cetvelOgeleri && curLaw.cetvelOgeleri.length) {
+        return { type: 'cetvel-list', law: curLaw };
+      }
+      const noPrefix = s.replace(/^madde\s+/i, '');
+      const fm = noPrefix.match(/^(.+?)\/(\d+)$/);
       if (fm) {
-        const k = anahtar(fm[1]);
+        const kRaw = anahtar(fm[1]);
+        const k = kanunAnahtarCoz(curLaw, kRaw || fm[1]);
         if (k && curLaw.idx[k] != null) return { type: 'art', f: curLaw.f, k, fk: parseInt(fm[2], 10) };
       }
-      const k = anahtar(joined.replace(/^madde\s*/i, ''));
+      const kRaw = anahtar(noPrefix);
+      const k = kanunAnahtarCoz(curLaw, kRaw || noPrefix);
       if (k && curLaw.idx[k] != null) return { type: 'art', f: curLaw.f, k, fk: null };
     }
     const docs = allDocuments();
@@ -285,22 +296,22 @@
       const target = pickDoc(parts[1], docs, parts[0].toLowerCase() === 'cbk' ? 'CB_KARARNAME' : 'KHK');
       if (target) {
         if (parts.length === 2) return { type: 'law', law: target };
-        const rest = parts.slice(2).join(' ').replace(/^madde\s*/i, '');
-        const normRest = rest.replace(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer)\s+(\d)/i, '$1$2');
-        const fm = normRest.match(/^(.+?)\/(\d+)$/);
+        const rest = parts.slice(2).join(' ').replace(/^madde\s+/i, '');
+        if (isCetvelListQuery(rest)) return { type: 'law-cetvel', law: target };
+        const fm = rest.match(/^(.+?)\/(\d+)$/);
         if (fm && anahtar(fm[1])) return { type: 'art', f: target.k, law: target, k: anahtar(fm[1]), fk: parseInt(fm[2], 10) };
-        if (anahtar(normRest)) return { type: 'art', f: target.k, law: target, k: anahtar(normRest), fk: null };
+        if (anahtar(rest)) return { type: 'art', f: target.k, law: target, k: anahtar(rest), fk: null };
         return { type: 'law-search', law: target, q: rest };
       }
     }
     const targetLaw = resolveLawToken(parts[0], docs);
     if (targetLaw) {
       if (parts.length === 1) return { type: 'law', law: targetLaw };
-      const rest = parts.slice(1).join(' ').replace(/^madde\s*/i, '');
-      const normRest = rest.replace(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer)\s+(\d)/i, '$1$2');
-      const fm = normRest.match(/^(.+?)\/(\d+)$/);
+      const rest = parts.slice(1).join(' ').replace(/^madde\s+/i, '');
+      if (isCetvelListQuery(rest)) return { type: 'law-cetvel', law: targetLaw };
+      const fm = rest.match(/^(.+?)\/(\d+)$/);
       if (fm && anahtar(fm[1])) return { type: 'art', f: targetLaw.k, law: targetLaw, k: anahtar(fm[1]), fk: parseInt(fm[2], 10) };
-      if (anahtar(normRest)) return { type: 'art', f: targetLaw.k, law: targetLaw, k: anahtar(normRest), fk: null };
+      if (anahtar(rest)) return { type: 'art', f: targetLaw.k, law: targetLaw, k: anahtar(rest), fk: null };
       return { type: 'law-search', law: targetLaw, q: rest };
     }
     return null;
@@ -487,7 +498,40 @@
     const [p, qs = ''] = raw.split('?');
     const segs = p.split('/').filter(Boolean).map(decodeURIComponent);
     const params = new URLSearchParams(qs);
-    return { segs, q: params.get('q') || '', fk: params.get('f') ? parseInt(params.get('f'), 10) : null };
+    return { segs, q: params.get('q') || '', fk: params.get('f') ? parseInt(params.get('f'), 10) : null, tab: params.get('tab') || '' };
+  }
+
+  function handleTableFilter(inp) {
+    const wrap = inp && inp.closest('.ct-wrap');
+    if (!wrap) return;
+    const q = trDusur(inp.value.trim());
+    const dataRows = wrap.querySelectorAll('tr.ct-data-row');
+    const secRows = wrap.querySelectorAll('tr.ct-sec-row');
+    const secVisible = new Set();
+    let shown = 0;
+    dataRows.forEach((tr) => {
+      const match = !q || trDusur(tr.textContent).includes(q);
+      tr.hidden = !match;
+      if (match) {
+        shown++;
+        if (tr.dataset.secGrp) secVisible.add(tr.dataset.secGrp);
+      }
+    });
+    secRows.forEach((sr) => {
+      const secMatch = Boolean(q && trDusur(sr.textContent).includes(q));
+      const show = !q || secVisible.has(sr.dataset.sec) || secMatch;
+      sr.hidden = !show;
+      if (secMatch) {
+        wrap.querySelectorAll(`tr.ct-data-row[data-sec-grp="${sr.dataset.sec}"]`).forEach((dr) => {
+          if (dr.hidden) { dr.hidden = false; shown++; }
+        });
+      }
+    });
+    const cnt = wrap.querySelector('.ct-count');
+    if (cnt) {
+      const total = cnt.dataset.total || String(dataRows.length);
+      cnt.textContent = q ? `${shown} / ${total} satır` : `${total} satır`;
+    }
   }
 
   // ---- SVG İkonlar ----
@@ -670,7 +714,7 @@
     openSheet({
       title: isSlug ? etiket(targetKey) : `${NO_TO_AB[targetLawNoOrSlug] || targetLawNoOrSlug} · ${etiket(targetKey)}`,
       subtitle: 'Yükleniyor…',
-      bodyHtml: '<p style="color:var(--mut)">Madde hazırlanıyor…</p>',
+      bodyHtml: '<p style="color:var(--mut)">İçerik hazırlanıyor…</p>',
     });
     const law = isSlug ? await loadLaw(targetLawNoOrSlug, true) : await loadLawByNo(targetLawNoOrSlug, 'KANUN');
     if (!law) {
@@ -683,12 +727,13 @@
       });
       return;
     }
-    const idx = law.idx[targetKey];
+    const resolvedKey = kanunAnahtarCoz(law, targetKey) || targetKey;
+    const idx = law.idx[resolvedKey];
     if (idx == null) {
       openSheet({
         title: trTitle(law.t),
-        subtitle: `${etiket(targetKey)} bulunamadı`,
-        bodyHtml: '<p style="color:var(--mut)">Bu madde numarası metinde yer almıyor (mülga veya farklı numaralandırılmış olabilir).</p>',
+        subtitle: `${etiket(targetKey, law)} bulunamadı`,
+        bodyHtml: '<p style="color:var(--mut)">Bu madde veya cetvel metinde yer almıyor (mülga veya farklı numaralandırılmış olabilir).</p>',
         footHtml: `<button class="btn btn-primary" id="sh-go-law">Metni Aç</button>`,
         onMount: (_, foot) => { $('#sh-go-law', foot).onclick = () => { closeSheet(); location.hash = L(law.f); }; },
       });
@@ -700,15 +745,18 @@
     const kwOn = c.kwOn;
     const merged = PR ? PR.getMergedData() : null;
     const hedefYil = PR ? PR.aktifYil(c.parasalYil) : new Date().getFullYear();
-    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga);
+    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga && !a.cetvel);
     const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
     const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
     const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, true) : '';
+    const innerBodyHtml = a.tabloBloklar
+      ? renderBlocks(a.tabloBloklar, { selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn, parasalSpansMap: pSpans })
+      : a.paras.map((p, pi) => renderPara(p, { selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null })).join('');
 
     const bodyHtml = `
       ${a.sec.length ? `<div class="art-crumb">${esc(a.sec.join(' › '))}</div>` : ''}
-      <div class="art-body" style="font-size:calc(var(--read-size) - 1px)">
-        ${a.paras.map((p, pi) => renderPara(p, { selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null })).join('')}
+      <div class="art-body${a.tabloBloklar ? ' has-table' : ''}" style="font-size:calc(var(--read-size) - 1px)">
+        ${innerBodyHtml}
       </div>
       ${parasalHtml}
       ${a.fns.filter((n) => law.fn[n]).length ? `
@@ -719,15 +767,19 @@
 
     const bi = badgeInfo(law);
     openSheet({
-      title: `${etiket(a.k)}${a.title ? ' — ' + a.title : ''}`,
+      title: `${etiket(a.k, law)}${a.title ? ' — ' + a.title : ''}`,
       subtitle: `${bi.text ? bi.text + ' · ' : ''}${trTitle(law.t)}`,
       bodyHtml,
       footHtml: `
         <button class="btn" id="sh-peek-cp">${IC.copy} Kopyala</button>
-        <button class="btn btn-primary" id="sh-peek-go">Maddeye Git →</button>`,
+        <button class="btn btn-primary" id="sh-peek-go">${a.cetvel ? 'Cetvele Git →' : 'Maddeye Git →'}</button>`,
       onMount: (body, foot) => {
         $('#sh-peek-go', foot).onclick = () => { closeSheet(); location.hash = L(law.f, a.k); };
-        $('#sh-peek-cp', foot).onclick = () => navigator.clipboard.writeText(`${trTitle(law.t)} ${etiket(a.k)}\n\n${a.paras.join('\n')}`).then(() => toast('Kopyalandı'));
+        $('#sh-peek-cp', foot).onclick = () => navigator.clipboard.writeText(`${trTitle(law.t)} ${etiket(a.k, law)}\n\n${a.paras.join('\n')}`).then(() => toast('Kopyalandı'));
+        body.oninput = (e) => {
+          const inp = e.target.closest('.ct-filter-in');
+          if (inp) handleTableFilter(inp);
+        };
         body.onclick = (e) => {
           const py = e.target.closest('[data-pyil]');
           if (py) {
@@ -766,11 +818,11 @@
   // ---- Hızlı Erişim / Komut Paleti (⚡) ----
   function openQuickJump() {
     const placeholder = curLaw && (curView === 'a' || curView === 'l')
-      ? `Madde (17, 17/2, ek1), parasal, kanun (tck 81, cbk 1)…`
-      : `Kanun, CBK, parasal veya madde: iyuk 17, parasal hmk…`;
+      ? `Madde (17, 17/2, ek1), c1, cetvel, kanun (tck 81)…`
+      : `Kanun, CBK, parasal veya madde/cetvel: iyuk 17, 5018 c1…`;
     openSheet({
       title: 'Hızlı Erişim',
-      subtitle: curLaw && (curView === 'a' || curView === 'l') ? `Açık: ${badgeInfo(curLaw).text} · ${trTitle(curLaw.t)}` : 'Kanun, CBK, eski kanun, parasal sınır veya madde yazın',
+      subtitle: curLaw && (curView === 'a' || curView === 'l') ? `Açık: ${badgeInfo(curLaw).text} · ${trTitle(curLaw.t)}` : 'Kanun, CBK, eski kanun, parasal sınır, cetvel veya madde yazın',
       modal: true,
       bodyHtml: `
         <form id="qj-form" class="input-box" style="margin-bottom:12px">
@@ -804,7 +856,7 @@
                 favList.map((x) => `<a class="chip" data-go="${esc(L(x.k))}"><b>${esc(badgeInfo(x).text)}</b> ${esc(trTitle(x.title).slice(0, 24))}</a>`).join('') +
                 '</div>';
             }
-            res.innerHTML = html || '<p style="color:var(--mut)">Örnek: <b>iyuk 17</b>, <b>tck 81/2</b>, <b>parasal hmk</b>, <b>cbk 1</b></p>';
+            res.innerHTML = html || '<p style="color:var(--mut)">Örnek: <b>iyuk 17</b>, <b>tck 81/2</b>, <b>5018 c1</b>, <b>cbk 1</b></p>';
             return;
           }
 
@@ -813,10 +865,15 @@
             if (jump.type === 'parasal') {
               const pSub = jump.law ? trTitle(jump.law.title) : (jump.sub === 'ydo' ? 'VUK Mük. m.298 oranları' : jump.sub === 'hesap' ? 'Ardışık YDO hesaplayıcı' : 'Tüm ana kanunlar');
               html += `<a class="list-item is-active" data-jump="1"><span class="item-no">₺ Git</span><div class="item-body"><div class="item-title">Parasal Sınırlar &amp; YDO${jump.sub ? ` (${esc(jump.sub.toUpperCase())})` : ''}</div><span class="item-sub">${esc(pSub)}</span></div></a>`;
+            } else if (jump.type === 'cetvel-list') {
+              html += `<a class="list-item is-active" data-jump="1"><span class="item-no">⊞ Cetvel</span><div class="item-body"><div class="item-title">Cetveller (${jump.law.cetvelOgeleri.length})</div><span class="item-sub">${esc(trTitle(jump.law.t))}</span></div></a>`;
+            } else if (jump.type === 'law-cetvel') {
+              html += `<a class="list-item is-active" data-jump="1"><span class="item-no">⊞ Cetvel</span><div class="item-body"><div class="item-title">Cetveller — ${esc(trTitle(jump.law.title))}</div><span class="item-sub">${jump.law.offline ? 'Cetvel dizinini aç' : 'Tıklayınca anlık indirilir ☁'}</span></div></a>`;
             } else if (jump.type === 'art') {
               const tTitle = jump.law ? trTitle(jump.law.title) : trTitle(curLaw.t);
               const fkTxt = jump.fk ? ` · ${jump.fk}. fıkra` : '';
-              html += `<a class="list-item is-active" data-jump="1"><span class="item-no">⚡ Git</span><div class="item-body"><div class="item-title">${esc(etiket(jump.k))}${esc(fkTxt)}</div><span class="item-sub">${esc(tTitle)}</span></div></a>`;
+              const lbl = jump.law ? etiket(jump.k) : etiket(jump.k, curLaw);
+              html += `<a class="list-item is-active" data-jump="1"><span class="item-no">⚡ Git</span><div class="item-body"><div class="item-title">${esc(lbl)}${esc(fkTxt)}</div><span class="item-sub">${esc(tTitle)}</span></div></a>`;
             } else if (jump.type === 'law') {
               const bi = badgeInfo(jump.law);
               html += `<a class="list-item is-active" data-jump="1"><span class="item-no">${esc(bi.text)}</span><div class="item-body"><div class="item-title">${esc(trTitle(jump.law.title))}</div><span class="item-sub">${jump.law.offline ? 'Çevrimdışı hazır' : 'Tıklayınca anlık indirilir ☁'}</span></div></a>`;
@@ -825,11 +882,12 @@
             }
           }
 
-          if (curLaw && (curView === 'a' || curView === 'l') && val.length >= 2 && (!jump || (jump.type !== 'law' && jump.type !== 'parasal'))) {
+          if (curLaw && (curView === 'a' || curView === 'l') && val.length >= 2 && (!jump || (jump.type !== 'law' && jump.type !== 'parasal' && jump.type !== 'law-cetvel'))) {
             const nq = norm(val);
             const hits = [];
             for (const a of curLaw.arts) {
-              if (norm(a.title).includes(nq) || norm(etiket(a.k)).includes(nq)) hits.push([a, []]);
+              const lbl = etiket(a.k, curLaw);
+              if (norm(a.title).includes(nq) || norm(lbl).includes(nq)) hits.push([a, []]);
               else {
                 const sn = aramaSonuc(a, val);
                 if (sn.length) hits.push([a, sn]);
@@ -838,7 +896,10 @@
             }
             if (hits.length) {
               html += `<div class="sec-label">Açık Belgede Eşleşenler</div><div class="card-list">` +
-                hits.map(([a, sn]) => `<a class="list-item" data-go="${esc(L(curLaw.f, a.k, val))}"><span class="item-no">${esc(etiket(a.k))}</span><div class="item-body"><div class="item-title">${esc(a.title || etiket(a.k))}</div>${sn[0] ? `<span class="item-sub">${paint(sn[0], val, [], false)}</span>` : ''}</div></a>`).join('') +
+                hits.map(([a, sn]) => {
+                  const lbl = etiket(a.k, curLaw);
+                  return `<a class="list-item" data-go="${esc(L(curLaw.f, a.k, val))}"><span class="item-no">${esc(lbl)}</span><div class="item-body"><div class="item-title">${esc(a.title || lbl)}</div>${sn[0] ? `<span class="item-sub">${paint(sn[0], val, [], false)}</span>` : ''}</div></a>`;
+                }).join('') +
                 '</div>';
             }
           }
@@ -868,6 +929,8 @@
           if (jump) {
             closeSheet();
             if (jump.type === 'parasal') location.hash = '#/parasal' + (jump.sub ? '/' + encodeURIComponent(jump.sub) : '');
+            else if (jump.type === 'cetvel-list') openTocSheet(jump.law, curKey, 'cetvel');
+            else if (jump.type === 'law-cetvel') location.hash = L(jump.law.k) + '?tab=cetvel';
             else if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
             else if (jump.type === 'law') location.hash = L(jump.law.k);
             else if (jump.type === 'law-search') location.hash = L(jump.law.k, '', jump.q);
@@ -893,15 +956,28 @@
     });
   }
 
-  // ---- İçindekiler (TOC) Çekmecesi ----
-  function openTocSheet(law, activeKey) {
+  // ---- İçindekiler & Cetvel Çekmecesi ----
+  function openTocSheet(law, activeKey, initialTab = '') {
+    const ctOgeleri = law.cetvelOgeleri || [];
+    const hasCetvels = ctOgeleri.length > 0;
+    const normalArts = law.arts.filter((a) => !a.cetvel);
+    const activeArt = activeKey && law.idx[activeKey] != null ? law.arts[law.idx[activeKey]] : null;
+    let tab = (initialTab === 'cetvel' && hasCetvels)
+      ? 'cetvel'
+      : (initialTab === 'madde' ? 'madde' : (activeArt && activeArt.cetvel && hasCetvels ? 'cetvel' : 'madde'));
+
     openSheet({
       title: 'İçindekiler',
-      subtitle: `${trTitle(law.t)} · ${law.arts.length} madde`,
+      subtitle: `${trTitle(law.t)} · ${normalArts.length} madde${hasCetvels ? ` · ${ctOgeleri.length} cetvel` : ''}`,
       bodyHtml: `
+        ${hasCetvels ? `
+          <div class="tabs" id="toc-tabs">
+            <button class="tab-btn${tab === 'madde' ? ' is-on' : ''}" data-tt="madde">Maddeler (${normalArts.length})</button>
+            <button class="tab-btn${tab === 'cetvel' ? ' is-on' : ''}" data-tt="cetvel">⊞ Cetveller (${ctOgeleri.length})</button>
+          </div>` : ''}
         <div class="input-box" style="margin-bottom:10px">
           ${IC.search}
-          <input id="toc-q" type="search" autocomplete="off" placeholder="Madde no veya başlık süz…">
+          <input id="toc-q" type="search" autocomplete="off" placeholder="${tab === 'cetvel' ? 'Cetvel, tarife veya liste süz…' : 'Madde no veya başlık süz…'}">
         </div>
         <div id="toc-list"></div>`,
       onMount: (body) => {
@@ -910,29 +986,60 @@
         const draw = () => {
           const q = trDusur(inp.value.trim());
           let h = '';
-          let lastSec = '';
-          for (const a of law.arts) {
-            const hay = trDusur(`${etiket(a.k)} ${a.k} ${a.title} ${a.sec.join(' ')}`);
-            if (q && !hay.includes(q)) continue;
-            const secStr = a.sec.join(' › ');
-            if (!q && secStr && secStr !== lastSec) {
-              h += `<div class="toc-group-hd">${esc(secStr)}</div>`;
-              lastSec = secStr;
+          if (tab === 'cetvel') {
+            for (const c of ctOgeleri) {
+              const hay = trDusur(`${c.label} ${c.title || ''} ${c.mLabel || ''} ${c.key}`);
+              if (q && !hay.includes(q)) continue;
+              const active = c.key === activeKey;
+              h += `<a class="list-item${active ? ' is-active' : ''}" data-k="${esc(c.key)}">
+                <span class="item-no">${esc(c.label)}</span>
+                <div class="item-body">
+                  <div class="item-title">${esc(c.title || (c.inline ? c.mLabel + ' içi tablo' : '—'))}</div>
+                  ${c.inline && c.mLabel ? `<span class="item-sub">${esc(c.mLabel)} içinde</span>` : ''}
+                </div>
+                ${c.inline ? '<span class="item-meta">Madde içi</span>' : '<span class="item-meta">⊞</span>'}
+              </a>`;
             }
-            const active = a.k === activeKey;
-            const noteCount = (notes[law.f + '|' + a.k] || []).length;
-            h += `<a class="list-item${active ? ' is-active' : ''}" data-k="${esc(a.k)}">
-              <span class="item-no">${esc(etiket(a.k))}</span>
-              <div class="item-body"><div class="item-title">${esc(a.title || '—')}</div></div>
-              ${noteCount ? `<span class="item-meta">✎ ${noteCount}</span>` : ''}
-            </a>`;
+            list.innerHTML = h || '<p style="color:var(--mut)">Eşleşen cetvel yok.</p>';
+          } else {
+            let lastSec = '';
+            for (const a of normalArts) {
+              const lbl = etiket(a.k, law);
+              const hay = trDusur(`${lbl} ${a.k} ${a.title} ${a.sec.join(' ')}`);
+              if (q && !hay.includes(q)) continue;
+              const secStr = a.sec.join(' › ');
+              if (!q && secStr && secStr !== lastSec) {
+                h += `<div class="toc-group-hd">${esc(secStr)}</div>`;
+                lastSec = secStr;
+              }
+              const active = a.k === activeKey;
+              const noteCount = (notes[law.f + '|' + a.k] || []).length;
+              const metas = [];
+              if (a.tabloBloklar) metas.push('⊞');
+              if (noteCount) metas.push(`✎ ${noteCount}`);
+              h += `<a class="list-item${active ? ' is-active' : ''}" data-k="${esc(a.k)}">
+                <span class="item-no">${esc(lbl)}</span>
+                <div class="item-body"><div class="item-title">${esc(a.title || '—')}</div></div>
+                ${metas.length ? `<span class="item-meta">${esc(metas.join(' · '))}</span>` : ''}
+              </a>`;
+            }
+            list.innerHTML = h || '<p style="color:var(--mut)">Eşleşen madde yok.</p>';
           }
-          list.innerHTML = h || '<p style="color:var(--mut)">Eşleşen madde yok.</p>';
           if (!q) {
             const act = list.querySelector('.is-active');
             if (act) setTimeout(() => act.scrollIntoView({ block: 'center' }), 30);
           }
         };
+        if (hasCetvels) {
+          $('#toc-tabs', body).onclick = (e) => {
+            const b = e.target.closest('[data-tt]');
+            if (!b) return;
+            tab = b.dataset.tt;
+            body.querySelectorAll('#toc-tabs .tab-btn').forEach((x) => x.classList.toggle('is-on', x === b));
+            inp.placeholder = tab === 'cetvel' ? 'Cetvel, tarife veya liste süz…' : 'Madde no veya başlık süz…';
+            draw();
+          };
+        }
         inp.oninput = draw;
         list.onclick = (e) => {
           const it = e.target.closest('[data-k]');
@@ -946,7 +1053,7 @@
   // ---- Bağlantılar (Atıflar + Gelen Atıflar + İlgili Kanunlar + Son Gezilenler) ----
   function openConnectionsSheet(law, a) {
     const hasLocal = (k) => law.idx[k] != null;
-    const outgoing = maddeAtiflari(a, law.no, hasLocal);
+    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita);
     const extLaws = ilgiliKanunlar(a, law.no);
     const incoming = gelenAtiflar(law, law.no, a.k);
     const docs = allDocuments();
@@ -954,7 +1061,7 @@
 
     openSheet({
       title: 'Bağlantılar',
-      subtitle: `${badgeInfo(law).text} · ${etiket(a.k)}`,
+      subtitle: `${badgeInfo(law).text} · ${etiket(a.k, law)}`,
       bodyHtml: `
         <div class="tabs" id="conn-tabs">
           <button class="tab-btn is-on" data-tab="out">Atıflar (${outgoing.length + extLaws.length})</button>
@@ -970,11 +1077,11 @@
             const loc = outgoing.filter((r) => !r.ext);
             const ext = outgoing.filter((r) => r.ext);
             if (loc.length) {
-              h += '<div class="sec-label">Bu Belgedeki İlgili Maddeler</div><div class="card-list">';
+              h += '<div class="sec-label">Bu Belgedeki İlgili Madde &amp; Cetveller</div><div class="card-list">';
               for (const r of loc) {
                 const ta = law.arts[law.idx[r.key]];
                 h += `<div class="list-item" data-peek-self="${esc(r.key)}">
-                  <span class="item-no">${esc(etiket(r.key))}</span>
+                  <span class="item-no">${esc(etiket(r.key, law))}</span>
                   <div class="item-body"><div class="item-title">${esc((ta && ta.title) || 'Önizle')}</div><span class="item-sub">Tıkla: önizle</span></div>
                   <button class="btn btn-sm" data-go-self="${esc(r.key)}">Git →</button>
                 </div>`;
@@ -982,7 +1089,7 @@
               h += '</div>';
             }
             if (ext.length) {
-              h += '<div class="sec-label">Diğer Kanunlara Madde Atıfları</div><div class="card-list">';
+              h += '<div class="sec-label">Diğer Kanunlara Atıflar</div><div class="card-list">';
               for (const r of ext) {
                 const ab = NO_TO_AB[r.lawNo] || r.lawNo;
                 const found = pickDoc(r.lawNo, docs, 'KANUN');
@@ -1012,14 +1119,14 @@
             pane.innerHTML = h || '<p style="color:var(--mut)">Bu maddede başka madde veya kanuna doğrudan atıf tespit edilmedi.</p>';
           } else if (tab === 'in') {
             if (!incoming.length) {
-              pane.innerHTML = '<p style="color:var(--mut)">Başka maddelerden bu maddeye doğrudan atıf bulunamadı.</p>';
+              pane.innerHTML = '<p style="color:var(--mut)">Başka maddelerden bu bölüme doğrudan atıf bulunamadı.</p>';
               return;
             }
-            pane.innerHTML = '<div class="sec-label">Bu Maddeye Atıf Yapan Maddeler</div><div class="card-list">' +
+            pane.innerHTML = '<div class="sec-label">Buraya Atıf Yapan Maddeler</div><div class="card-list">' +
               incoming.map((k) => {
                 const ta = law.arts[law.idx[k]];
                 return `<div class="list-item" data-peek-self="${esc(k)}">
-                  <span class="item-no">${esc(etiket(k))}</span>
+                  <span class="item-no">${esc(etiket(k, law))}</span>
                   <div class="item-body"><div class="item-title">${esc((ta && ta.title) || 'Önizle')}</div><span class="item-sub">${esc(ta && ta.sec.length ? ta.sec[ta.sec.length - 1] : '')}</span></div>
                   <button class="btn btn-sm" data-go-self="${esc(k)}">Git →</button>
                 </div>`;
@@ -1081,7 +1188,7 @@
     let tab = 'madde';
 
     openSheet({
-      title: `Tarihçe · ${etiket(a.k)}`,
+      title: `Tarihçe · ${etiket(a.k, law)}`,
       subtitle: trTitle(law.t),
       bodyHtml: `
         <div class="tabs" id="hist-tabs">
@@ -1342,7 +1449,7 @@
           <input id="fq" type="search" autocomplete="off" placeholder="Kanun, CBK veya madde: iyuk 17, cbk 1, humk…">
           <button class="btn btn-primary btn-sm" type="submit">Aç</button>
         </form>
-        <div class="hero-hint">Örnek: <code>iyuk 17</code> · <code>tck 81/2</code> · <code>parasal</code> · <code>cbk 1</code></div>
+        <div class="hero-hint">Örnek: <code>iyuk 17</code> · <code>tck 81/2</code> · <code>5018 c1</code> · <code>parasal</code> · <code>cbk 1</code></div>
       </div>
       <div id="home-top"></div>
       <div class="tabs" id="home-tabs">
@@ -1401,6 +1508,12 @@
           topHtml += `<a class="list-item is-active" style="margin-bottom:10px" href="#/parasal${jump.sub ? '/' + encodeURIComponent(jump.sub) : ''}">
             <span class="item-no">₺ Git</span>
             <div class="item-body"><div class="item-title">Parasal Sınırlar &amp; YDO${jump.sub ? ` (${esc(jump.sub.toUpperCase())})` : ''}</div><span class="item-sub">${esc(jump.law ? trTitle(jump.law.title) : 'Tablo ve hesaplayıcıyı aç')}</span></div>
+          </a>`;
+        } else if (jump && jump.type === 'law-cetvel') {
+          const bi = badgeInfo(jump.law);
+          topHtml += `<a class="list-item is-active" style="margin-bottom:10px" href="${L(jump.law.k)}?tab=cetvel">
+            <span class="item-no">⊞ Git</span>
+            <div class="item-body"><div class="item-title">${esc(bi.text)} · Cetveller</div><span class="item-sub">${esc(trTitle(jump.law.title))}</span></div>
           </a>`;
         } else if (jump && jump.type === 'art') {
           const bi = badgeInfo(jump.law);
@@ -1464,6 +1577,7 @@
       const jump = parseQueryJump(raw);
       if (jump) {
         if (jump.type === 'parasal') location.hash = '#/parasal' + (jump.sub ? '/' + encodeURIComponent(jump.sub) : '');
+        else if (jump.type === 'law-cetvel') location.hash = L(jump.law.k) + '?tab=cetvel';
         else if (jump.type === 'art') location.hash = L(jump.f, jump.k, '', jump.fk);
         else if (jump.type === 'law') location.hash = L(jump.law.k);
         else if (jump.type === 'law-search') location.hash = L(jump.law.k, '', jump.q);
@@ -1477,9 +1591,10 @@
   }
 
   // ---- Kanun / CBK İçindekiler Ekranı ----
-  function renderLaw(law, q) {
+  function renderLaw(law, q, tab = '') {
     curView = 'l';
     curLaw = law;
+    curKey = '';
     nv.hidden = true;
     sb.hidden = true;
     const bi = badgeInfo(law);
@@ -1488,11 +1603,26 @@
     const fid = favIdOf(law);
     const isFav = () => Boolean(fid) && getFavs().includes(fid);
     const fnCount = Object.keys(law.fn).length;
+    const ctOgeleri = law.cetvelOgeleri || [];
+    const ctCount = ctOgeleri.length;
+    const artCount = law.arts.filter((a) => !a.cetvel).length;
     const hasParasal = Boolean(PR && !law.mulga && PR.getMergedData().kayitlar.some((r) => r.kanun === String(law.no)));
+
+    const ctStripHtml = (!q && ctCount) ? `
+      <div class="ct-strip" id="ct-strip">
+        <div class="sec-label" style="margin:2px 0 6px"><span class="sec-accent">Cetveller &amp; Tarifeler (${ctCount})</span></div>
+        <div class="chip-row">
+          ${ctOgeleri.map((c) => `
+            <a class="chip chip-ct" href="${esc(L(law.f, c.key))}" title="${esc(c.title || c.label)}">
+              <b>⊞</b> ${esc(c.label)}${c.inline && c.mLabel ? ` <span class="chip-sub">(${esc(c.mLabel)})</span>` : ''}
+            </a>`).join('')}
+        </div>
+      </div>` : '';
 
     v.innerHTML = `
       <div class="law-head-bar">
-        <span class="law-stat">${law.arts.length} madde · ${fnCount} dipnot${law.mulga ? ' · Mülga/Eski' : ''}</span>
+        <span class="law-stat">${artCount} madde${ctCount ? ` · ${ctCount} cetvel` : ''} · ${fnCount} dipnot${law.mulga ? ' · Mülga/Eski' : ''}</span>
+        ${ctCount ? `<button class="btn btn-sm ct-nav-btn" id="cetvel-btn">⊞ Cetveller (${ctCount})</button>` : ''}
         ${hasParasal ? `<a class="btn btn-sm" href="#/parasal/${esc(law.no)}" style="text-decoration:none;color:var(--g)">₺ Parasal</a>` : ''}
         ${fid ? `<button class="btn btn-sm" id="fav-btn">${isFav() ? '★ Sık Kullanılan' : '☆ Sık Kullan'}</button>` : ''}
         ${law.genelFns.length ? `<button class="btn btn-sm" id="gen-fn-btn">Genel Dipnot (${law.genelFns.length})</button>` : ''}
@@ -1500,7 +1630,7 @@
       <div class="dual-form">
         <form id="gf" class="input-box">
           ${IC.bolt}
-          <input id="gm" autocomplete="off" placeholder="Maddeye git: 17, 17/2, ek1, g2" enterkeyhint="go">
+          <input id="gm" autocomplete="off" placeholder="Madde / cetvel: 17, ek1, c1" enterkeyhint="go">
           <button class="btn btn-primary btn-sm" type="submit">Git</button>
         </form>
         <form id="kf" class="input-box">
@@ -1509,8 +1639,12 @@
           <button class="btn btn-sm" type="submit">Ara</button>
         </form>
       </div>
+      ${ctStripHtml}
       <div id="rs"></div>`;
 
+    if ($('#cetvel-btn')) {
+      $('#cetvel-btn').onclick = () => openTocSheet(law, '', 'cetvel');
+    }
     if (fid && $('#fav-btn')) {
       $('#fav-btn').onclick = () => {
         const on = isFav();
@@ -1531,15 +1665,21 @@
 
     $('#gf').onsubmit = (e) => {
       e.preventDefault();
-      const val = $('#gm').value.trim().replace(/^madde\s*/i, '');
+      const rawVal = $('#gm').value.trim();
+      if (isCetvelListQuery(rawVal)) {
+        if (ctCount) openTocSheet(law, '', 'cetvel');
+        else toast('Bu belgede cetvel bulunamadı');
+        return;
+      }
+      const val = rawVal.replace(/^madde\s+/i, '');
       const fm = val.match(/^(.+?)\/(\d+)$/);
       if (fm) {
-        const k = anahtar(fm[1]);
+        const k = kanunAnahtarCoz(law, anahtar(fm[1]) || fm[1]);
         if (k && law.idx[k] != null) { location.hash = L(law.f, k, '', parseInt(fm[2], 10)); return; }
       }
-      const k = anahtar(val);
+      const k = kanunAnahtarCoz(law, anahtar(val) || val);
       if (k && law.idx[k] != null) location.hash = L(law.f, k);
-      else toast('Madde bulunamadı');
+      else toast('Madde veya cetvel bulunamadı');
     };
     $('#kf').onsubmit = (e) => {
       e.preventDefault();
@@ -1552,18 +1692,23 @@
       const nq = norm(q);
       for (const a of law.arts) {
         const sn = aramaSonuc(a, q);
-        if (sn.length || norm(a.title).includes(nq)) results.push([a, sn]);
+        const lbl = etiket(a.k, law);
+        if (sn.length || norm(a.title).includes(nq) || norm(lbl).includes(nq)) results.push([a, sn]);
       }
-      rs.innerHTML = `<div class="sec-label"><span>${results.length} maddede bulundu</span>${results.length ? `<a href="${L(law.f)}" style="color:var(--ac);text-decoration:none">Temizle</a>` : ''}</div>` +
+      rs.innerHTML = `<div class="sec-label"><span>${results.length} bölümde bulundu</span>${results.length ? `<a href="${L(law.f)}" style="color:var(--ac);text-decoration:none">Temizle</a>` : ''}</div>` +
         (results.length
-          ? '<div class="card-list">' + results.slice(0, 200).map(([a, sn]) => `
+          ? '<div class="card-list">' + results.slice(0, 200).map(([a, sn]) => {
+            const lbl = etiket(a.k, law);
+            return `
             <a class="list-item" href="${L(law.f, a.k, q)}">
-              <span class="item-no">${esc(etiket(a.k))}</span>
+              <span class="item-no">${esc(lbl)}</span>
               <div class="item-body">
-                <div class="item-title">${a.title ? paint(a.title, q, [], false) : esc(etiket(a.k))}</div>
+                <div class="item-title">${a.title ? paint(a.title, q, [], false) : esc(lbl)}</div>
                 ${sn.slice(0, 3).map((s) => `<span class="item-sub">${paint(s, q, [], false)}</span>`).join('')}
               </div>
-            </a>`).join('') + '</div>'
+              ${a.cetvel || a.tabloBloklar ? '<span class="item-meta">⊞</span>' : ''}
+            </a>`;
+          }).join('') + '</div>'
           : '<div class="empty-state"><h2>Sonuç bulunamadı</h2><p>Farklı bir kelime ile tekrar deneyin.</p></div>');
       return;
     }
@@ -1595,10 +1740,13 @@
         el.href = L(law.f, a.k);
         const mk = law.f + '|' + a.k;
         const hasWork = (notes[mk] && notes[mk].length) || (hl[mk] && hl[mk].length);
+        const metas = [];
+        if (a.cetvel || a.tabloBloklar) metas.push('⊞');
+        if (hasWork) metas.push('✎');
         el.innerHTML = `
-          <span class="item-no">${esc(etiket(a.k))}</span>
+          <span class="item-no">${esc(etiket(a.k, law))}</span>
           <div class="item-body"><div class="item-title">${esc(a.title || '—')}</div></div>
-          ${hasWork ? '<span class="item-meta">✎</span>' : ''}`;
+          ${metas.length ? `<span class="item-meta">${esc(metas.join(' · '))}</span>` : ''}`;
         frag.appendChild(el);
       }
       container.appendChild(frag);
@@ -1614,23 +1762,29 @@
     rs.appendChild(container);
     rs.appendChild(moreBtn);
     appendChunk();
+
+    if (tab === 'cetvel' && ctCount) {
+      setTimeout(() => openTocSheet(law, '', 'cetvel'), 20);
+    }
   }
 
-  // ---- Madde Okuma Ekranı ----
+  // ---- Madde / Cetvel Okuma Ekranı ----
   function renderArticle(law, k, q = '', fk = null) {
-    const idx = law.idx[k];
+    const resolvedK = kanunAnahtarCoz(law, k);
+    const idx = resolvedK != null ? law.idx[resolvedK] : null;
     if (idx == null) return renderLaw(law, q);
+    const a = law.arts[idx];
     curView = 'a';
     curLaw = law;
-    curKey = k;
+    curKey = a.k;
     curFikra = fk;
     focusActive = fk != null;
     sb.hidden = true;
 
-    const a = law.arts[idx];
+    const lbl = etiket(a.k, law);
     const bi = badgeInfo(law);
     setHeader(trTitle(law.t), bi.text, () => { location.hash = L(law.f); }, bi.cls);
-    pushRecent({ f: law.f, k: a.k, label: `${etiket(a.k)}${a.title ? ' — ' + a.title.slice(0, 32) : ''}`, lawTitle: law.t, no: law.no, badge: bi.text });
+    pushRecent({ f: law.f, k: a.k, label: `${lbl}${a.title ? ' — ' + a.title.slice(0, 32) : ''}`, lawTitle: law.t, no: law.no, badge: bi.text });
 
     const mk = law.f + '|' + a.k;
     const uh = hl[mk] || [];
@@ -1640,12 +1794,12 @@
     const kwOn = c.kwOn;
     const merged = PR ? PR.getMergedData() : null;
     const hedefYil = PR ? PR.aktifYil(c.parasalYil) : new Date().getFullYear();
-    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga);
+    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga && !a.cetvel);
     const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
     const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
     const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, false) : '';
 
-    const outgoing = maddeAtiflari(a, law.no, hasLocal);
+    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita);
     const extLaws = ilgiliKanunlar(a, law.no);
     const incoming = gelenAtiflar(law, law.no, a.k);
     const validFns = a.fns.filter((n) => law.fn[n]);
@@ -1655,6 +1809,17 @@
     const chips = [];
     if (fk != null) {
       chips.push(`<button class="chip chip-fn" id="toggle-focus">${focusActive ? `Odak: ${fk}. fıkra (Tümünü göster)` : `${fk}. fıkraya odaklan`}</button>`);
+    }
+    const ctOgeleri = law.cetvelOgeleri || [];
+    if (ctOgeleri.length) {
+      chips.push(`<button class="chip chip-ct" id="open-ct-btn"><b>⊞</b> Cetveller (${ctOgeleri.length})</button>`);
+      if (a.cetvel) {
+        const navSlice = ctOgeleri.filter((x) => !x.inline).slice(0, 8);
+        for (const co of navSlice) {
+          const isCur = co.key === a.k;
+          chips.push(`<a class="chip${isCur ? ' is-ct-cur' : ''}" href="${esc(L(law.f, co.key))}" title="${esc(co.title || co.label)}">${esc(co.label)}</a>`);
+        }
+      }
     }
     if (parasalOn && pInfo.kayitlar.length) {
       const firstRec = pInfo.kayitlar.find((r) => r.baz_tutar != null) || pInfo.kayitlar[0];
@@ -1666,9 +1831,9 @@
     for (const r of outgoing.slice(0, 6)) {
       if (r.ext) {
         const rab = NO_TO_AB[r.lawNo] || r.lawNo;
-        chips.push(`<button class="chip chip-ext" data-peek-ext="${esc(r.lawNo)}" data-k="${esc(r.key)}"><b>${esc(rab)}</b> ${esc(etiket(r.key).replace('Madde ', 'm.'))}</button>`);
+        chips.push(`<button class="chip chip-ext" data-peek-ext="${esc(r.lawNo)}" data-k="${esc(r.key)}"><b>${esc(rab)}</b> ${esc(etiket(r.key).replace(/^Madde /, 'm.'))}</button>`);
       } else {
-        chips.push(`<button class="chip chip-link" data-peek-self="${esc(r.key)}"><b>→</b> ${esc(etiket(r.key).replace('Madde ', 'm.'))}</button>`);
+        chips.push(`<button class="chip chip-link" data-peek-self="${esc(r.key)}"><b>→</b> ${esc(etiket(r.key, law).replace(/^Madde /, 'm.'))}</button>`);
       }
     }
     const citedExtNos = new Set(outgoing.filter((r) => r.ext).map((r) => r.lawNo));
@@ -1681,14 +1846,30 @@
     const titleSups = a.titleFns.filter((n) => law.fn[n]).map((n) => `<sup class="fn-ref" data-f="${n}" role="button" tabindex="0">${n}</sup>`).join('');
     const sonDegText = a.sondeg ? `Son değişiklik: ${a.sondeg.slice(6, 8)}.${a.sondeg.slice(4, 6)}.${a.sondeg.slice(0, 4)}` : '';
 
-    const parasHtml = a.paras.map((p, pi) => {
-      let h = renderPara(p, { q, uh, selfNo: law.no, selfKey: a.k, hasLocal, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null });
-      if (fk != null && focusActive && fMap) {
-        const isHit = fMap[pi] && fMap[pi][0] === fk;
-        h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
-      }
-      return h;
-    }).join('');
+    const artBodyHtml = a.tabloBloklar
+      ? renderBlocks(a.tabloBloklar, {
+          q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
+          cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn,
+          parasalSpansMap: pSpans, fMap, fk, focusActive,
+        })
+      : a.paras.map((p, pi) => {
+          let h = renderPara(p, {
+            q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
+            cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn,
+            parasalSpans: pSpans[pi] || null,
+          });
+          if (fk != null && focusActive && fMap) {
+            const isHit = fMap[pi] && fMap[pi][0] === fk;
+            h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
+          }
+          return h;
+        }).join('');
+
+    const ctTotal = (law.cetveller || []).length;
+    const normTotal = law.arts.filter((x) => !x.cetvel).length;
+    const counterText = a.cetvel
+      ? `Cetvel ${(law.cetveller || []).indexOf(a.k) + 1} / ${ctTotal || 1}`
+      : `${idx + 1} / ${normTotal || law.arts.length}`;
 
     const notesHtml = artNotes.length ? `
       <section class="sub-card">
@@ -1706,7 +1887,7 @@
 
     const fnHtml = validFns.length ? `
       <section class="sub-card" id="fn-section">
-        <div class="sub-card-hd"><span>Bu Maddedeki Dipnotlar (${validFns.length})</span></div>
+        <div class="sub-card-hd"><span>Bu Bölümdeki Dipnotlar (${validFns.length})</span></div>
         ${validFns.map((n) => `
           <div class="fn-item" data-f="${n}">
             <span class="fn-item-num">${toSup(n)}</span>
@@ -1715,15 +1896,15 @@
       </section>` : '';
 
     v.innerHTML = `
-      <article class="art-shell">
+      <article class="art-shell${a.cetvel ? ' is-cetvel' : ''}">
         ${a.sec.length ? `<div class="art-crumb">${esc(a.sec.join(' › '))}</div>` : ''}
         <div class="art-header">
           <div class="art-title-row">
-            <span class="art-num-pill">${esc(etiket(a.k))}</span>
+            <span class="art-num-pill${a.cetvel ? ' is-cetvel' : ''}">${esc(lbl)}</span>
             ${a.title ? `<h2 class="art-heading">${esc(a.title)}${titleSups}</h2>` : (titleSups ? `<h2 class="art-heading">${titleSups}</h2>` : '')}
           </div>
           <div class="art-meta-row">
-            <span>${idx + 1} / ${law.arts.length}${sonDegText ? ` · ${sonDegText}` : ''}</span>
+            <span>${counterText}${sonDegText ? ` · ${sonDegText}` : ''}</span>
             <span style="display:inline-flex;align-items:center;gap:2px;margin-left:auto">
               <button class="btn btn-sm btn-ghost" id="btn-copy-art">${IC.copy} Kopyala</button>
               <button class="btn btn-sm btn-ghost" id="btn-add-note">${IC.note} Not</button>
@@ -1731,7 +1912,7 @@
           </div>
         </div>
         ${chips.length ? `<div class="art-connections"><div class="chip-row">${chips.join('')}</div></div>` : ''}
-        <div class="art-body" id="art-body">${parasHtml}</div>
+        <div class="art-body${a.tabloBloklar ? ' has-table' : ''}" id="art-body">${artBodyHtml}</div>
       </article>
       ${parasalHtml}
       ${notesHtml}
@@ -1742,12 +1923,12 @@
       if (foc) setTimeout(() => foc.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
     }
 
-    const keys = q ? law.arts.filter((x) => norm(x.paras.join(' ') + ' ' + x.title).includes(norm(q))).map((x) => x.k) : law.arts.map((x) => x.k);
+    const keys = q ? law.arts.filter((x) => norm(x.paras.join(' ') + ' ' + x.title + ' ' + etiket(x.k, law)).includes(norm(q))).map((x) => x.k) : law.arts.map((x) => x.k);
     const pos = keys.indexOf(a.k);
     const step = (d) => {
       const nextK = keys[pos + d];
       if (nextK) location.hash = L(law.f, nextK, q);
-      else toast(d < 0 ? 'İlk madde' : 'Son madde');
+      else toast(d < 0 ? 'İlk bölüm' : 'Son bölüm');
     };
 
     nv.hidden = false;
@@ -1768,11 +1949,12 @@
     $('#dk-hist').onclick = () => openHistorySheet(law, a);
 
     $('#btn-copy-art').onclick = () => {
-      const txt = `${trTitle(law.t)} — ${etiket(a.k)}${a.title ? ' (' + a.title + ')' : ''}\n\n${a.paras.join('\n')}`;
-      navigator.clipboard.writeText(txt).then(() => toast('Madde kopyalandı'));
+      const txt = `${trTitle(law.t)} — ${lbl}${a.title ? ' (' + a.title + ')' : ''}\n\n${a.paras.join('\n')}`;
+      navigator.clipboard.writeText(txt).then(() => toast(a.cetvel ? 'Cetvel kopyalandı' : 'Madde kopyalandı'));
     };
     $('#btn-add-note').onclick = () => openNoteEditor(law.f, a.k);
     if ($('#add-note-inline')) $('#add-note-inline').onclick = () => openNoteEditor(law.f, a.k);
+    if ($('#open-ct-btn')) $('#open-ct-btn').onclick = () => openTocSheet(law, a.k, 'cetvel');
     if ($('#toggle-focus')) {
       $('#toggle-focus').onclick = () => {
         focusActive = !focusActive;
@@ -1792,11 +1974,16 @@
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    v.oninput = (e) => {
+      const inp = e.target.closest('.ct-filter-in');
+      if (inp) handleTableFilter(inp);
+    };
+
     v.onclick = (e) => {
       const py = e.target.closest('[data-pyil]');
       if (py) {
         localStorage.setItem('parasalYil', py.dataset.pyil);
-        renderArticle(law, k, q, fk);
+        renderArticle(law, a.k, q, fk);
         return;
       }
       const op = e.target.closest('[data-open-parasal]');
@@ -1836,7 +2023,7 @@
 
     let sx = 0, sy = 0;
     v.ontouchstart = (e) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1 || e.target.closest('.ct-scroll')) { sx = 0; return; }
       sx = e.touches[0].clientX;
       sy = e.touches[0].clientY;
     };
@@ -2507,7 +2694,8 @@
   async function route() {
     closeSheet();
     scrollTo(0, 0);
-    const { segs, q, fk } = parseHash();
+    v.onclick = v.oninput = v.ontouchstart = v.ontouchend = null;
+    const { segs, q, fk, tab } = parseHash();
     if (segs[0] === 'ayar') return renderSettings();
     if (segs[0] === 'defter') return renderNotebook();
     if (segs[0] === 'parasal') {
@@ -2518,7 +2706,7 @@
     if (segs[0] === 'l' && segs[1]) {
       const law = await loadLaw(segs[1], true);
       if (!law) { toast('Belge yüklenemedi'); return renderHome(); }
-      return segs[2] ? renderArticle(law, segs[2], q, fk) : renderLaw(law, q);
+      return segs[2] ? renderArticle(law, segs[2], q, fk) : renderLaw(law, q, tab);
     }
     return renderHome();
   }
@@ -2549,19 +2737,25 @@
     else if (e.key === 'P') {
       e.preventDefault();
       location.hash = (curLaw && (curView === 'a' || curView === 'l')) ? '#/parasal/' + encodeURIComponent(curLaw.no) : '#/parasal';
-    } else if (curView === 'a' && curLaw) {
-      if (e.key === 'ArrowLeft') { const b = $('#dk-pv'); if (b) b.click(); }
-      else if (e.key === 'ArrowRight') { const b = $('#dk-nx'); if (b) b.click(); }
-      else if (e.key === 'b' || e.key === '.') openTocSheet(curLaw, curKey);
-      else if (e.key === 't') openHistorySheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
-      else if (e.key === 'l') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
-      else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);
-      else if (e.key === 'p') {
-        const next = !cfg().parasalOn;
-        localStorage.setItem('parasalOn', next ? '1' : '0');
-        toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
-        const { q: hq, fk: hfk } = parseHash();
-        renderArticle(curLaw, curKey, hq, hfk);
+    } else if ((curView === 'a' || curView === 'l') && curLaw) {
+      if (e.key === 'c') {
+        if (curLaw.cetvelOgeleri && curLaw.cetvelOgeleri.length) openTocSheet(curLaw, curKey, 'cetvel');
+        else toast('Bu belgede cetvel bulunamadı');
+      } else if (e.key === 'b' || e.key === '.') {
+        openTocSheet(curLaw, curKey);
+      } else if (curView === 'a') {
+        if (e.key === 'ArrowLeft') { const b = $('#dk-pv'); if (b) b.click(); }
+        else if (e.key === 'ArrowRight') { const b = $('#dk-nx'); if (b) b.click(); }
+        else if (e.key === 't') openHistorySheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
+        else if (e.key === 'l') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
+        else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);
+        else if (e.key === 'p') {
+          const next = !cfg().parasalOn;
+          localStorage.setItem('parasalOn', next ? '1' : '0');
+          toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
+          const { q: hq, fk: hfk } = parseHash();
+          renderArticle(curLaw, curKey, hq, hfk);
+        }
       }
     }
   });

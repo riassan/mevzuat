@@ -6,9 +6,12 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  const PARSER_V = 17;
   const SUPD = '⁰¹²³⁴⁵⁶⁷⁸⁹';
   const AL = 'A-Za-zçğıöşüÇĞİÖŞÜ';
   const LET = '[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ]';
+  const NOT_LET = `(?!${LET})`;
+  const TI = '[Iıİi]';
   const OK = { 'geçici': 'gecici', 'ek': 'ek', 'mükerrer': 'mukerrer' };
 
   // Kısaltma tablosu (kanun no, ad, kısaltma)
@@ -68,6 +71,7 @@
     ['cbk2', '2', 'GENEL KADRO VE USULÜ HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
     ['cbk3', '3', 'ÜST KADEME KAMU YÖNETİCİLERİ İLE KAMU KURUM VE KURULUŞLARINDA ATAMA USULLERİNE DAİR CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
     ['cbk4', '4', 'BAKANLIKLARA BAĞLI, İLGİLİ, İLİŞKİLİ KURUM VE KURULUŞLAR İLE DİĞER KURUM VE KURULUŞLARIN TEŞKİLATI HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
+    ['cbk34', '34', 'TÜRKİYE ADALET AKADEMİSİ HAKKINDA CUMHURBAŞKANLIĞI KARARNAMESİ', 'CB_KARARNAME'],
     ['kit', '233', 'KAMU İKTİSADİ TEŞEBBÜSLERİ HAKKINDA KANUN HÜKMÜNDE KARARNAME', 'KHK'],
     ['humk', '1086', 'HUKUK USULÜ MUHAKEMELERİ KANUNU', 'MULGA'],
     ['cmuk', '1412', 'CEZA MUHAKEMELERİ USULÜ KANUNU', 'MULGA'],
@@ -79,6 +83,12 @@
   ];
 
   const norm = (s) => String(s || '').replace(/[İıI]/g, 'i').toLowerCase();
+  const trLower = (s) => String(s || '').replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase();
+  const trUpper = (s) => String(s || '').replace(/i/g, 'İ').replace(/ı/g, 'I').toUpperCase();
+  const isUpper = (s) => /[A-ZÇĞİÖŞÜ]/.test(s) && !/[a-zçğıöşü]/.test(s);
+  const isLowerChar = (ch) => /^[a-zçğıöşü]$/.test(ch || '');
+  const isAlphaChar = (ch) => /^[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ]$/.test(ch || '');
+  const numEtiket = (n) => String(n || '').replace(/\/(.+)$/, (_, x) => '/' + trUpper(x));
   const trDusur = (s) => norm(s).replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u').replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u');
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const toSup = (n) => String(n).replace(/\d/g, (d) => SUPD[+d]);
@@ -88,7 +98,7 @@
     if (!s) return '';
     let ilk = true;
     return String(s).replace(new RegExp(`[${AL}]+`, 'g'), (tok) => {
-      const lw = tok.replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase();
+      const lw = trLower(tok);
       if (!ilk && _KUCUK.has(lw)) return lw;
       ilk = false;
       const first = lw[0] === 'i' ? 'İ' : lw[0] === 'ı' ? 'I' : lw[0].toUpperCase();
@@ -127,9 +137,12 @@
     '|\\bişlenemeyen\\s+hükümler\\b' +
     '|\\bkanun(?:a|lara)?\\s+ek\\s+ve\\s+değişiklik\\b' +
     '|\\bek\\s+ve\\s+değişiklik\\s+getiren\\b' +
-    '|^yürürlüğe\\s+giriş\\s+tarih(?:i|leri|lerini)?\\s*:?$' +
-    '|\\byürürlüğe\\s+giriş\\s+tarih(?:i|leri|lerini)\\s+göster(?:ir|en)\\b' +
-    '|\\bk(?:hk|ararname)(?:ye|lere)?\\s+ek\\s+ve\\s+değişiklik\\b' +
+    '|^yürürlüğe\\s+giriş\\s+tarih(?:i|ini|leri|lerini)?\\s*:?$' +
+    '|\\byürürlüğe\\s+giriş\\s+tarih(?:i|ini|leri|lerini)\\s+göster(?:ir|en)\\b' +
+    '|\\bk(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b' +
+    '|\\bcumhurbaşkanliği\\s+karar?name(?:si|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b' +
+    '|\\b(?:kanun(?:a|un|lara)?|k(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?)\\s+işlenemeyen\\b' +
+    '|\\bmülga\\s+hükümler\\b' +
     ')'
   );
   const BIRIM_RE = /^(?:\S+[ \t]+){0,3}(kitap|kisim|bap|bab|bölüm|fasil|ayirim)[ \t0-9ivxlcdm:.\-–—]*$/;
@@ -139,6 +152,7 @@
   const SADECE_MULGA_RE = /^\((?:Mülga|İptal)[^)]*\)$/i;
   const META_RE = /^\s*(?:Kanun\s+Numaras|Kabul\s+Tarihi|Yayımland|Tertip\s*:|Dayandığı|Resm[iî]\s+Gazete)/i;
   const TARIH_RE = /(?<!\d)(\d{1,2})[./](\d{1,2})[./]((?:19|20)\d{2})(?!\d)/g;
+  const TARIH_BAS_RE = /^(\d{1,2})[./](\d{1,2})[./]((?:19|20)\d{2})(?!\d)/;
 
   const FN_BR_LINE = /^\s*\[(\d+)\][ \t]*(.*)$/;
   const FN_MD_LINE = /^\s*\[\^(\d+)\]:[ \t]*(.*)$/;
@@ -156,14 +170,18 @@
     return best;
   }
 
+  const _PH_OK_RE = new RegExp(`^\\s*(?:[-–—:.*]|$|\\((?:ek|değişik|mülga|iptal|yeniden|başliği)${NOT_LET})`);
+  const _PH_BAD_DOT_RE = new RegExp(`^\\s*\\.\\s*(?:fikr|bend|bent|madd|cuml|paragraf|sayili|tarih|numarali|hukm|alt\\s+bend|ve${NOT_LET}|veya${NOT_LET}|ile${NOT_LET}|ila${NOT_LET})`);
+
   function parseHead(line, gevsek) {
     const s = line.replace(/^[\s#*]+/, '');
     const n = norm(s);
     const m = n.match(HEAD_RE);
     if (!m) return null;
-    if (!gevsek && !/^\s*(?:[-–—:.*]|$|\((?:ek|değişik|mülga|iptal|yeniden|başliği)(?![a-zçğıöşüA-ZÇĞİÖŞÜ]))/.test(n.slice(m[0].length))) return null;
+    const kalanN = n.slice(m[0].length);
+    if (!gevsek && (!_PH_OK_RE.test(kalanN) || _PH_BAD_DOT_RE.test(kalanN))) return null;
     const p = m[1].trim();
-    const num = m[2];
+    const num = trLower(n.length === s.length ? s.slice(m[0].length - m[2].length, m[0].length) : m[2]);
     const key = p.split(/\s+/).filter(Boolean).map((x) => OK[x]).join('') + num;
     const rest = s.slice(m[0].length).replace(/^[\s*]*(?:[-–—:.][\s*]*)+/, '').replace(/^[\s*]+/, '');
     return { key, p, num, rest };
@@ -175,11 +193,11 @@
   }
 
   function son(line) {
-    const s = line.replace(/^[\s#*]+/, '').trim();
+    const s = line.replace(/^[\s#*]+/, '').replace(/[\s*]+$/, '');
     if (/^\[\^\d+\]:/.test(s)) return true;
     if (!s || s.length > 160) return false;
-    const isUpper = s === s.toLocaleUpperCase('tr') && s !== s.toLocaleLowerCase('tr');
-    if (/^[a-zçğıöşü]/.test(s) || (!isUpper && (s.endsWith('.') || s.endsWith(')')))) return false;
+    if (parseHead(s)) return false;
+    if (/^[a-zçğıöşü]/.test(s) || (!isUpper(s) && (s.endsWith('.') || s.endsWith(')')))) return false;
     return SON_RE.test(norm(s));
   }
 
@@ -263,9 +281,22 @@
   const _ONEK = '(?:(?:Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER)[ \\t]+)*';
   const _MADDE = '[Mm][Aa][Dd][Dd][Ee]';
   const _BIRIM = 'KİTAP|KISIM|BAP|BAB|BÖLÜM|FASIL|AYIRIM';
+  const _OI_CT_SAY = `(?:SAY${TI}L${TI}|NUMARAL${TI})`;
+  const _OI_CT_TUR = `(?:CETVEL|L${TI}STE|TAR${TI}FE(?:[ \\t]+CETVEL${TI})?|TABLO|[Çç]${TI}ZELGE)${NOT_LET}`;
+  const _OI_CT_NO = `(?:\\((?:[IVXLCDM]{1,6}(?:/[${AL}0-9]+)?|\\d{1,2}(?:/[${AL}0-9]+)?)\\)|[IVXLCDM]{1,6}(?:/[${AL}0-9]+)?|\\d{1,2}(?:/[${AL}0-9]+)?)`;
+  const _OI_LL_CETVEL_RE = new RegExp(`\\(\\s*ll\\s*\\)\\s*(SAY${TI}L${TI}\\s+CETVEL)(?:\\s*\\))?`, 'gi');
+  const _OI_CETVEL_SPLIT_RE = new RegExp(
+    '(?:' +
+    `(^[ \\t]*\\**${_OI_CT_NO}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(${_OI_CT_SAY}[ \\t]+${_OI_CT_TUR})` +
+    `|(^[ \\t]*\\**${_OI_CT_NO}[ \\t]+${_OI_CT_SAY}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(${_OI_CT_TUR})` +
+    ')',
+    'gmi'
+  );
 
   function prep(md) {
-    let t = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00ad/g, '');
+    let t = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00ad/g, '').replace(/[\u0399\u0406]/g, 'I');
+    t = t.replace(_OI_LL_CETVEL_RE, '(II) $1');
+    t = t.replace(_OI_CETVEL_SPLIT_RE, (_, a, b, c, d) => `${a || c} ${b || d}`);
     t = t.replace(/\\\[(\d+)\\\]/g, '[$1]');
     t = t.replace(/\\[ \t]*(?=\n)/g, '');
     t = t.replace(/\([ \t\n]*(Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)([^()]*)\)/gi,
@@ -422,7 +453,6 @@
     return { fn: pa, fnStart };
   }
 
-  const NOT_LET = `(?!${LET})`;
   const PAREN_REF_LA = `(?!\\s*(?:numaral[ıiİ]|say[ıiİ]l[ıiİ]|nolu|['’]?(?:[iİ]?nc[iİ]|ı?nc[ıI]|u?ncu|ü?ncü))${NOT_LET})`;
   const INLINE_NOT_BAS = new RegExp(
     '^\\((?:' +
@@ -669,12 +699,1386 @@
     return zor;
   }
 
+  // ============================================================================
+  //  CETVEL, LİSTE, TARİFE VE TABLO AYRIŞTIRICI (PARSER_V = 17)
+  // ============================================================================
+  const isNotBas = (s) => NOT_BAS.test(norm(s));
+  const _FN_REF_ALL_RE = /\[\^?(\d+)\]/g;
+  const _CT_SUBS_TRIM_RE = /\s*\[\^?\d+\]/g;
+  const _T_SAY = `(?:say${TI}l${TI}|numaral${TI})`;
+  const _T_TUR = `(?:cetvel|l${TI}ste|tar${TI}fe|tablo|[çÇ]${TI}zelge)`;
+
+  const _CT_EDIT_BASLIK_RE = new RegExp(
+    '(?:' +
+    '(?:sayili\\s+kanun(?:a|un|lara)?|k(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?|mevzuata?)\\s+(?:ek\\s+ve\\s+)?değişiklik' +
+    '|\\b(?:kanun(?:a|un|lara)?|k(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?)\\s+işlenemeyen\\b' +
+    '|yürürlüğe\\s+giriş\\s+tarih' +
+    '|işlenemeyen\\s+hükümler' +
+    '|mülga\\s+hükümler' +
+    '|değiştiren\\s+(?:kanunun|khk|karar?name|cumhurbaşkanliği|mevzuatin)' +
+    '|\\bek\\s+ve\\s+değişiklik\\s+getiren\\b' +
+    ')'
+  );
+  const _CT_EDIT_KOLON_RE = /^(?:değiştiren\s+(?:kanunun|khk|karar?namenin|cumhurbaşkanliği|mevzuatin)|farkli\s+tarihte\s+yürürlüğe|yürürlüğe\s+giriş\s+tarihi\b)/;
+
+  const _CT_SAYILI_RE = new RegExp(
+    `^\\**(?:[#]+\\s*)?` +
+    `(?:\\((?<pno>[IVXLCDMivxlcdm0-9]+(?:/[${AL}0-9]+)?)\\)|(?<ano>[IVXLCDMivxlcdm]{1,6}|\\d{1,2}(?:/[${AL}0-9]+)?))` +
+    `[.\\s\\-–—]+` +
+    `(?<etiket>${_T_SAY})\\s+` +
+    `(?<tur>${_T_TUR})` +
+    `(?:\\s*\\((?<ek_not>[^)]{1,60})\\)|\\s+(?<ek_bas>[${AL}0-9][${AL}0-9\\s,\\-–—/()]{2,90}))?` +
+    `(?:[\\s*]*\\[\\^?\\d+\\])*` +
+    `[\\s*]*$`,
+    'i'
+  );
+  const _CT_EK_RE = new RegExp(
+    `^\\**(?:[#]+\\s*)?` +
+    `(?<no>[Ee][Kk]\\s*[-–—]?\\s*(?:\\d{1,2}|[IVXLCDMivxlcdm]{1,5})?)` +
+    `(?:\\s+${_T_SAY})?` +
+    `(?:\\s+(?<tur>${_T_TUR}))?` +
+    `(?:[\\s*]*\\[\\^?\\d+\\])*` +
+    `[\\s*]*$`,
+    'i'
+  );
+  const _CT_TABLO_NO_RE = new RegExp(
+    `^\\**(?:[#]+\\s*)?` +
+    `(?<tur>tablo|[çÇ]${TI}zelge|cetvel|l${TI}ste|tar${TI}fe)\\s*[-–—:]?\\s*` +
+    `(?<no>\\(?[IVXLCDMivxlcdm0-9]+(?:/[${AL}0-9]+)?\\)?)` +
+    `(?:[\\s*]*\\[\\^?\\d+\\])*` +
+    `[\\s*]*$`,
+    'i'
+  );
+  const _CT_ADLI_RE = new RegExp(
+    `^\\**(?:[#]+\\s*)?` +
+    `(?<ad>[A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜ0-9\\s,\\-–—/()'"]{2,90}\\s+` +
+    `(?<tur>CETVELİ?|LİSTESİ?|TARİFESİ?|TABLOSU|ÇİZELGESİ?))` +
+    `(?:[\\s*]*\\[\\^?\\d+\\])*` +
+    `[\\s*]*$`
+  );
+  const _CT_ALT_CETVEL_NORM_RE = /^\**(?:[#]+\s*)?\(([a-zçğıöşü])\)\s*(cetveli?|bölümü|listesi|tablosu)\s*\**$/;
+  const _CT_REF_SUFFIX_RE = new RegExp(`(?:cetvel|liste|tarife|tablo|çizelge)(?:ler)?(?:in|ın|un|ün|i|ı|e|a|de|da|den|dan)${NOT_LET}`);
+  const _CT_EDIT_TARIH_SONRA_RE = new RegExp(`^\\d{1,2}/\\d{1,2}/\\d{4}${NOT_LET}|\\btarihini\\s+izleyen\\b|\\byayimi\\s+tarihinde\\b`);
+  const _CT_ROMEN_VAL = { I: 1, V: 5, X: 10, L: 50, C: 100 };
+  const _CT_TUR_MAP = {
+    cetvel: 'cetvel', cetveli: 'cetvel',
+    liste: 'liste', listesi: 'liste',
+    tarife: 'tarife', tarifesi: 'tarife',
+    tablo: 'tablo', tablosu: 'tablo',
+    cizelge: 'cizelge', 'çizelge': 'cizelge', 'çizelgesi': 'cizelge', cizelgesi: 'cizelge',
+    ek: 'ek',
+  };
+  const _CT_TUR_ETIKET = {
+    cetvel: 'Sayılı Cetvel', liste: 'Sayılı Liste',
+    tarife: 'Sayılı Tarife', tablo: 'Sayılı Tablo',
+    cizelge: 'Sayılı Çizelge',
+  };
+  const _CT_HDR_CUES = [
+    'sira no', 'g.t.i.p', 'gtip', 'kadro', 'kadrosu', 'pozisyon', 'görev', 'unvan', 'unvani', 'unvan grubu',
+    'sinif', 'sinifi', 'hizmet sinifi', 'derece', 'derecesi', 'kademe', 'kademeler', 'ek gösterge', 'ek göstergeler', 'gösterge',
+    'vergi orani', 'vergi tutari', 'asgari maktu', 'maktu', 'kanunla getirilen',
+    'uygulanacak olan', 'uygulanan miktar', 'uygulanacak', 'yaş', 'silindir hacmi', 'motor',
+    'ağirlik', 'koltuk', 'taşit', 'kağidin cinsi', 'harç tutari', 'tutari', 'tutar',
+    'miktar', 'orani', 'il', 'il adi', 'ilçe adi', 'il/ilçe', 'ili', 'ilçesi', 'mahallesi', 'pafta', 'ada', 'parsel',
+    'sulu arazi', 'kuru arazi', 'dikili arazi', 'örtüalti arazi', '(da)', 'ova', 'mal ismi', 'ürün cinsi', 'görev süresi',
+    'puan', 'cezanin cinsi', 'ceza puani', 'ceza miktari', 'kat sayi', 'katsayi', 'cetvel', 'fark',
+    'ücret', 'ödenecek', 'birimi', 'adedi', 'adet', 'toplam', 'serbest kadro', 'kurumu', 'teşkilati',
+    'damga vergisine tâbi', 'harçlar', 'taşitlarin yaşlari', 'satir', 'numarasi', 'satir numarasi',
+    'bağli olduğu', 'bölge müdürlüğünün', 'bölge müdürlüğüne', 'bölge merkezi', 'kütüphane', 'tespit', 'fikrasinin', 'maddenin',
+  ];
+
+  const _CT_NUM_VAL_RE = /^(?:[-–—]|0|%\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)*\s*%?|binde\s+\d+(?:[.,]\d+)?|\(?\d{1,3}(?:\.\d{3})*(?:,\d+)?\s*(?:tl|ytl|kr|kuruş|lira|yaş|yil|ay|gün)?\)?|ücretsiz|harçsiz|maktu|\+?\d{3,5})$/;
+  const _CT_DEG_VAL_RE = /^\d{1,2}(?:\s*[-–—]\s*\d{1,2})?$/;
+  const _CT_EG_VAL_RE = /^(?:0|-|\+?\d{3,5}(?:\.\d{3})*)$/;
+  const _CT_GTIP_RE = /^\d{2,4}(?:\.\d{2,}){1,3}$/;
+  const _CT_SEQ_DOT_RE = /^(\d{1,3}(?:[-/][a-zA-Z0-9]{1,3})?)\s*(?:([).])|[-–—])(?:\s+(.*)|(?=\[\^?\d+\])(.*))?$/;
+  const _CT_SUB_SEC_RE = /^([A-ZÇĞİÖŞÜ])\)\s+(.+)$/;
+  const _CT_ROMEN_SEC_RE = /^([IVXLCDM]{1,6})\s*[-–—.]\s*(.+)$/;
+  const _CT_PROSE_NOTE_RE = /^(?:ihtar|not|açiklama|dipnot)\s*[:.]/;
+  const _CT_AMT_TOKEN_RE = /^(?:\(?\s*binde\s+\d+(?:[.,]\d+)?\s*\)?|\(?\s*%\s*\d+(?:[.,]\d+)?\s*\)?|\(?\s*\d+(?:,\d+|\.\d{3})+\s*%?\s*(?:tl|ytl|kuruş|krş?|lira)?\s*\)?|\(?\s*\d{1,6}\s+(?:tl|ytl|kuruş|krş?|lira)\s*\)?|ücretsiz|harçsiz|vergisiz|maktu)$/;
+  const _CT_AGE_RE = new RegExp(`^(?:\\d{1,2}\\s*[-–—]\\s*\\d{1,2}\\s*yaş|\\d{1,2}\\s*ve\\s*yukari\\s*yaş|yaşi\\s*üzeri)${NOT_LET}`);
+  const _CT_ENG_RE = new RegExp(`(?:cm³|cm3|(?:^|[^${AL}])cc${NOT_LET}|aşmayan|aşamayan|arasi|üzeri|kg|ağirlik|koltuk|beygir|tl\\s*ve|tl['’]?ye\\s*kadar)`);
+  const _CT_VEH_RE = /^(?:\d{1,2}\s*[-–—]\s*|i{1,3}\s*[-–—]|otomobil|motosiklet|minibüs|otobüs|kamyon|kamyonet|panelvan|uçak|helikopter|yat|kotra|tekne)/;
+  const _CT_DIGIT_RE = /^\d{1,3}$/;
+
+  const isNumVal = (s) => _CT_NUM_VAL_RE.test(norm(s));
+  const isAmtTok = (s) => _CT_AMT_TOKEN_RE.test(norm(s));
+  const isAgeCell = (s) => _CT_AGE_RE.test(norm(s));
+  const isEngCell = (s) => _CT_ENG_RE.test(norm(s));
+  const isVehCell = (s) => _CT_VEH_RE.test(norm(s));
+  const isProseNote = (s) => _CT_PROSE_NOTE_RE.test(norm(s));
+  const isAltCetvel = (s) => _CT_ALT_CETVEL_NORM_RE.test(norm(s));
+
+  function romenSayiya(s) {
+    const u = String(s || '').toUpperCase().trim();
+    if (!u || ![...u].every((c) => _CT_ROMEN_VAL[c] != null)) return trLower(s);
+    let tot = 0, prev = 0;
+    for (let i = u.length - 1; i >= 0; i--) {
+      const val = _CT_ROMEN_VAL[u[i]];
+      tot = val < prev ? tot - val : tot + val;
+      prev = val;
+    }
+    return String(tot);
+  }
+
+  function normCetvelNo(noRaw) {
+    const s = String(noRaw || '').replace(/^[(\[.\s]+|[)\].\s]+$/g, '').trim();
+    if (!s) return '';
+    if (s.includes('/')) {
+      const idx = s.indexOf('/');
+      const p1 = s.slice(0, idx), p2 = s.slice(idx + 1);
+      const p1n = /^[IVXLCDM]+$/i.test(p1) ? romenSayiya(p1) : trLower(p1);
+      return p1n + '/' + trLower(p2);
+    }
+    if (/^[IVXLCDM]+$/i.test(s)) return romenSayiya(s);
+    const m = s.match(/^EK\s*[-–—]?\s*([IVXLCDM]+|\d+)?$/i);
+    if (m) {
+      let sfx = m[1] || '';
+      if (sfx && /^[IVXLCDM]+$/i.test(sfx)) sfx = romenSayiya(sfx);
+      return sfx ? 'ek' + trLower(sfx) : 'ek';
+    }
+    return trLower(s);
+  }
+
+  function editoryalBaslikMi(s) {
+    const st = String(s || '').replace(/^[\s#*]+/, '').replace(/[\s*]+$/, '');
+    if (!st) return false;
+    const ns = norm(st);
+    return SON_RE.test(ns) || _CT_EDIT_BASLIK_RE.test(ns);
+  }
+
+  function editoryalTabloBaslarMi(lines, idx) {
+    const st = temizlePara(lines[idx] || '');
+    if (!st) return false;
+    const nst = norm(st);
+    if (_CT_EDIT_BASLIK_RE.test(nst)) return true;
+    if (!_CT_EDIT_KOLON_RE.test(nst)) return false;
+    if (nst.includes('yürürlüğe giriş tarihi')) return true;
+    const gorulduDeg = nst.startsWith('değiştiren');
+    let say = 0, j = idx + 1;
+    const n = lines.length;
+    while (j < n && say < 12) {
+      const sj = temizlePara(lines[j] || '');
+      if (sj) {
+        say++;
+        const nsj = norm(sj);
+        if (gorulduDeg && (nsj.includes('yürürlüğe giriş') || nsj.includes('resmî gazete') || nsj.includes('resmi gazete'))) {
+          return true;
+        }
+      }
+      j++;
+    }
+    return false;
+  }
+
+  function editoryalSatirBaglamiMi(lines, i, skipUntil, isUpperFlag = false) {
+    const n = lines.length;
+    if (!isUpperFlag) {
+      const oncekiler = [];
+      for (let k = i - 1; k > Math.max(-1, i - 6); k--) {
+        const s = temizlePara(lines[k] || '');
+        if (s) {
+          oncekiler.push(s);
+          if (oncekiler.length >= 2) break;
+        }
+      }
+      for (const s of oncekiler) {
+        if (/^(?:\d{1,5}|KHK[/ -]?\d+)$/i.test(s)) return true;
+        if (TARIH_BAS_RE.test(s) || _CT_EDIT_TARIH_SONRA_RE.test(norm(s))) return true;
+      }
+    }
+    const sonrakiler = [];
+    for (let k = skipUntil + 1; k < Math.min(n, skipUntil + 6); k++) {
+      const s = temizlePara(lines[k] || '');
+      if (s) {
+        sonrakiler.push(s);
+        if (sonrakiler.length >= 2) break;
+      }
+    }
+    for (const s of sonrakiler) {
+      if (TARIH_BAS_RE.test(s) || _CT_EDIT_TARIH_SONRA_RE.test(norm(s))) return true;
+    }
+    return false;
+  }
+
+  function sonrakiDoluSatirlar(lines, idx, limit = 12) {
+    const out = [];
+    let j = idx;
+    const n = lines.length;
+    while (j < n && out.length < limit) {
+      const s = temizlePara(lines[j] || '');
+      if (s) out.push([j, s]);
+      j++;
+    }
+    return out;
+  }
+
+  function tabloBenzeriDevamMi(lines, idx) {
+    const sonraki = sonrakiDoluSatirlar(lines, idx + 1, 14);
+    if (!sonraki.length) return false;
+    let kisa = 0, ipucu = 0;
+    for (const [, s] of sonraki) {
+      const ns = norm(s);
+      if (_CT_EDIT_BASLIK_RE.test(ns) || _CT_EDIT_KOLON_RE.test(ns)) return false;
+      if (_CT_SEQ_DOT_RE.test(s) || _CT_GTIP_RE.test(s) || isNumVal(s) || isAmtTok(s)) ipucu++;
+      else if (_CT_HDR_CUES.some((cue) => ns.includes(cue))) ipucu++;
+      if (s.length <= 75 && !s.endsWith('.')) kisa++;
+    }
+    return ipucu >= 1 || kisa >= 3;
+  }
+
+  const cetvelBasligiCozHam = (s) => _CT_SAYILI_RE.test(s) || _CT_EK_RE.test(s) || _CT_TABLO_NO_RE.test(s);
+
+  function tabloKolonBasligiMi(s) {
+    const st = temizlePara(s);
+    if (!st || st.length > 90) return false;
+    if (isAgeCell(st)) return true;
+    const nst = norm(st);
+    if (new Set([
+      '(tl)', '(ytl)', '(%)', '(da)', 'tl', 'tutari', 'tutar', 'orani', 'yaş',
+      'derece', 'dereceler', 'derecesi', 'ek gösterge', 'ek göstergeler',
+      'sira no', 'no', 'unvan', 'unvani', 'birimi', 'sinifi', 'adedi',
+      'toplam', 'kadrosu', 'kurumu', 'teşkilati',
+    ]).has(nst)) return true;
+    return _CT_HDR_CUES.some((cue) =>
+      nst === cue || nst.startsWith(cue + ' ') || nst.startsWith(cue + '/') ||
+      nst.endsWith(' ' + cue) || nst.endsWith('/' + cue)
+    );
+  }
+
+  function baslikSonrasiEkler(lines, i) {
+    const n = lines.length;
+    const fns = [];
+    const skipLines = new Set();
+    let j = i + 1;
+    let notGoruldu = false, notSay = 0;
+    const fnAdd = (rawS) => {
+      const ms = String(rawS || '').match(_FN_REF_ALL_RE);
+      if (ms) ms.forEach((x) => fns.push(String(parseInt(x.replace(/\D/g, ''), 10))));
+    };
+    while (j < n && j - i <= 10) {
+      const rawS = (lines[j] || '').trim();
+      if (!rawS) { j++; continue; }
+      const cleanS = temizlePara(rawS);
+      if (FN_REF_ONLY.test(rawS)) {
+        fnAdd(rawS);
+        skipLines.add(j);
+        j++;
+        continue;
+      }
+      if (isNotBas(cleanS) && !_CT_SEQ_DOT_RE.test(cleanS) && notSay < 2) {
+        notGoruldu = true;
+        notSay++;
+        j++;
+        continue;
+      }
+      if (isUpper(cleanS) && cleanS.length <= 110 &&
+          !cetvelBasligiCozHam(cleanS) &&
+          !editoryalBaslikMi(cleanS) &&
+          !_CT_EDIT_KOLON_RE.test(norm(cleanS)) &&
+          !tabloKolonBasligiMi(cleanS) &&
+          !_CT_SEQ_DOT_RE.test(cleanS) &&
+          !_CT_SUB_SEC_RE.test(cleanS) &&
+          !_CT_ROMEN_SEC_RE.test(cleanS) &&
+          !isAltCetvel(cleanS)) {
+        const altParcalar = [];
+        let k = j;
+        while (k < n) {
+          const rsK = (lines[k] || '').trim();
+          if (!rsK) break;
+          const clK = temizlePara(rsK);
+          if (isUpper(clK) && clK.length <= 110 &&
+              !cetvelBasligiCozHam(clK) &&
+              !tabloKolonBasligiMi(clK) &&
+              !_CT_SEQ_DOT_RE.test(clK) &&
+              !_CT_SUB_SEC_RE.test(clK) &&
+              !_CT_ROMEN_SEC_RE.test(clK) &&
+              !isAltCetvel(clK)) {
+            altParcalar.push(clK.replace(_CT_SUBS_TRIM_RE, '').trim());
+            fnAdd(rsK);
+            skipLines.add(k);
+            k++;
+          } else break;
+        }
+        if (altParcalar.length) {
+          const skipUntil = !notGoruldu ? (k - 1) : i;
+          return { subT: altParcalar.join(' '), subFns: fns, skipUntil, skipLines };
+        }
+      }
+      break;
+    }
+    let skipUntil = i;
+    while (skipLines.has(skipUntil + 1) && !notGoruldu) skipUntil++;
+    return { subT: '', subFns: fns, skipUntil, skipLines };
+  }
+
+  function cetvelBasligiCoz(lines, i, inlineMod = false) {
+    const rawL = (lines[i] || '').trim();
+    if (!rawL || rawL.length > 150) return null;
+    if (editoryalBaslikMi(rawL) || editoryalTabloBaslarMi(lines, i)) return null;
+    const cleanS = temizlePara(rawL);
+    if (!cleanS || isLowerChar(cleanS[0]) || parseHead(cleanS, true)) return null;
+    if (isAltCetvel(cleanS)) return null;
+    const nc = norm(cleanS);
+    if (_CT_REF_SUFFIX_RE.test(nc)) return null;
+    const titleFns = [];
+    const msTitle = rawL.match(_FN_REF_ALL_RE);
+    if (msTitle) msTitle.forEach((x) => titleFns.push(String(parseInt(x.replace(/\D/g, ''), 10))));
+    const testLine = rawL.replace(_CT_SUBS_TRIM_RE, '').trim();
+    const cekirdek = temizlePara(testLine.replace(/\([^)]*\)/g, ''));
+    const isUpp = Boolean(cekirdek) && isUpper(cekirdek);
+
+    let m = testLine.match(_CT_SAYILI_RE);
+    if (m && m.groups) {
+      const ekBas = (m.groups.ek_bas || '').trim();
+      if (ekBas && /[a-zçğıöşü]/.test(ekBas)) return null;
+      const rawNo = (m.groups.pno || m.groups.ano || '').trim();
+      const turRaw = norm(m.groups.tur);
+      const tur = _CT_TUR_MAP[turRaw] || 'cetvel';
+      const noNorm = normCetvelNo(rawNo);
+      const dispNo = (m.groups.pno || /^[IVXLCDM]+(?:\/[A-Z0-9]+)?$/i.test(rawNo))
+        ? `(${trUpper(rawNo)})`
+        : rawNo;
+      let etiketTur = _CT_TUR_ETIKET[tur] || 'Sayılı Cetvel';
+      if (norm(m.groups.etiket) === 'numarali') etiketTur = etiketTur.replace('Sayılı', 'Numaralı');
+      const label = `${dispNo} ${etiketTur}`;
+      const ekNot = (m.groups.ek_not || '').trim();
+      let title = ekBas ? ekBas : ((!ekNot || isNotBas('(' + ekNot + ')')) ? '' : ekNot);
+      let skipUntil = i, skipLines = new Set();
+      if (!title || ekBas) {
+        const sub = baslikSonrasiEkler(lines, i);
+        if (sub.subT) title = (title + ' ' + sub.subT).trim();
+        titleFns.push(...sub.subFns);
+        skipUntil = sub.skipUntil;
+        skipLines = sub.skipLines;
+      }
+      return {
+        tur, no: noNorm, raw_no: rawNo, label, title,
+        title_fns: [...new Set(titleFns)].sort((a, b) => +a - +b),
+        skip_until: skipUntil, skip_lines: skipLines, is_upper: isUpp,
+      };
+    }
+
+    m = testLine.match(_CT_EK_RE);
+    if (m && m.groups && !inlineMod) {
+      let rawNo = m.groups.no.trim().replace(/\s+/g, '-');
+      if (norm(rawNo) === 'ek' && !m.groups.tur) {
+        const sonEk = sonrakiDoluSatirlar(lines, i + 1, 1);
+        if (!(sonEk.length && /^(?:liste|cetvel|tablo|tarife|çizelge)/.test(norm(sonEk[0][1])))) rawNo = '';
+      }
+      if (rawNo) {
+        const tur = _CT_TUR_MAP[norm(m.groups.tur || 'ek')] || 'ek';
+        let noNorm = normCetvelNo(rawNo);
+        if (!noNorm.startsWith('ek')) noNorm = 'ek' + noNorm;
+        if (tabloBenzeriDevamMi(lines, i)) {
+          let label = /^ek/i.test(rawNo) ? rawNo.toUpperCase() : trTitle(rawNo);
+          if (m.groups.tur) label += ' ' + trTitle(m.groups.tur);
+          const sub = baslikSonrasiEkler(lines, i);
+          titleFns.push(...sub.subFns);
+          return {
+            tur, no: noNorm, raw_no: rawNo, label, title: sub.subT,
+            title_fns: [...new Set(titleFns)].sort((a, b) => +a - +b),
+            skip_until: sub.skipUntil, skip_lines: sub.skipLines, is_upper: isUpp,
+          };
+        }
+      }
+    }
+
+    m = testLine.match(_CT_TABLO_NO_RE);
+    if (m && m.groups && tabloBenzeriDevamMi(lines, i)) {
+      const tur = _CT_TUR_MAP[norm(m.groups.tur)] || 'tablo';
+      const rawNo = m.groups.no.replace(/^[()]+|[()]+$/g, '');
+      const noNorm = normCetvelNo(rawNo);
+      const label = `${trTitle(m.groups.tur)} ${trUpper(rawNo)}`;
+      return {
+        tur, no: noNorm, raw_no: rawNo, label, title: '',
+        title_fns: [...new Set(titleFns)].sort((a, b) => +a - +b),
+        skip_until: i, skip_lines: new Set(), is_upper: isUpp,
+      };
+    }
+
+    if (!inlineMod) {
+      m = testLine.match(_CT_ADLI_RE);
+      if (m && m.groups) {
+        const ad = temizlePara(m.groups.ad);
+        const nad = norm(ad);
+        if (!/\b(?:sayili|numarali)\b/.test(nad) && tabloBenzeriDevamMi(lines, i)) {
+          const tur = _CT_TUR_MAP[norm(m.groups.tur)] || 'cetvel';
+          return {
+            tur, no: '1', raw_no: '1', label: trTitle(ad), title: '',
+            title_fns: [...new Set(titleFns)].sort((a, b) => +a - +b),
+            skip_until: i, skip_lines: new Set(), is_upper: isUpp,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  function cetvelAnahtarSec(cb, kullanilan) {
+    const tur = cb.tur;
+    const no = cb.no || '1';
+    const base = (tur === 'ek' && no.startsWith('ek')) ? no : (tur + no);
+    let cand = base;
+    let n = 2;
+    while (kullanilan.has(cand)) { cand = `${base}_${n}`; n++; }
+    return cand;
+  }
+
+  function cetvelHaritaKaydet(harita, key, cb, siraNo) {
+    const add = (k) => { if (k && !(k in harita)) harita[k] = key; };
+    const tur = cb.tur, no = cb.no;
+    add('c' + siraNo);
+    if (no) {
+      add('c' + no);
+      add('c' + no.replace(/\//g, ''));
+      add(tur + no);
+      add(tur + no.replace(/\//g, ''));
+      add('cetvel' + no);
+    }
+    add(key);
+    const rawN = norm(cb.raw_no || '').replace(/^[()\s]+|[()\s]+$/g, '');
+    if (rawN) {
+      add(tur + rawN);
+      add('c' + rawN);
+    }
+  }
+
+  function cetvelRawDilim(lines, start, end, skipLines) {
+    if (!skipLines || !skipLines.size) return lines.slice(start, end);
+    const out = [];
+    for (let k = start; k < end; k++) if (!skipLines.has(k)) out.push(lines[k]);
+    return out;
+  }
+
+  function p2CetvelleriAyir(rawLines) {
+    const n = rawLines.length;
+    if (n < 5) return null;
+    let ilkI = null, ilkCb = null, gorulduGovde = false;
+    for (let i = 0; i < n; i++) {
+      const l = rawLines[i];
+      const st = l.trim();
+      if (!st) continue;
+      const cb = cetvelBasligiCoz(rawLines, i, false);
+      if (cb && gorulduGovde) {
+        let prev = '';
+        for (let j = i - 1; j >= 0; j--) {
+          if (rawLines[j].trim()) { prev = temizlePara(rawLines[j]); break; }
+        }
+        let digerCetvel = false;
+        for (let k = cb.skip_until + 1; k < n; k++) {
+          if (cetvelBasligiCoz(rawLines, k, false)) { digerCetvel = true; break; }
+        }
+        if (prev.endsWith(':') && !digerCetvel && !norm(prev).endsWith('yürütür.') && !norm(prev).endsWith('girer.')) {
+          return null;
+        }
+        ilkI = i; ilkCb = cb;
+        break;
+      }
+      if (bodyLine(l) || st.length > 15) gorulduGovde = true;
+    }
+    if (ilkI === null) return null;
+    const cetveller = [];
+    let bekleyenEk = [];
+    let curCb = ilkCb;
+    let curStart = ilkCb.skip_until + 1;
+    let i = curStart;
+    while (i < n) {
+      if (editoryalBaslikMi(rawLines[i]) || editoryalTabloBaslarMi(rawLines, i)) {
+        let endC = i;
+        while (endC > curStart && !rawLines[endC - 1].trim()) endC--;
+        if (endC > curStart && /^\d{1,5}$/.test(rawLines[endC - 1].trim())) endC--;
+        curCb.raw = cetvelRawDilim(rawLines, curStart, endC, curCb.skip_lines);
+        if (curCb.raw.some((x) => x.trim())) {
+          if (bekleyenEk.length) {
+            curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+            bekleyenEk = [];
+          }
+          cetveller.push(curCb);
+        }
+        curCb = null;
+        break;
+      }
+      const ncb = cetvelBasligiCoz(rawLines, i, false);
+      if (ncb) {
+        curCb.raw = cetvelRawDilim(rawLines, curStart, i, curCb.skip_lines);
+        if (curCb.raw.some((x) => x.trim())) {
+          if (bekleyenEk.length) {
+            curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+            bekleyenEk = [];
+          }
+          cetveller.push(curCb);
+        } else {
+          bekleyenEk.push(curCb);
+        }
+        curCb = ncb;
+        curStart = ncb.skip_until + 1;
+        i = curStart;
+        continue;
+      }
+      i++;
+    }
+    if (curCb !== null) {
+      curCb.raw = cetvelRawDilim(rawLines, curStart, n, curCb.skip_lines);
+      if (curCb.raw.some((x) => x.trim())) {
+        if (bekleyenEk.length) {
+          curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+          bekleyenEk = [];
+        }
+        cetveller.push(curCb);
+      }
+    }
+    if (!cetveller.length) return null;
+    return [rawLines.slice(0, ilkI), cetveller];
+  }
+
+  function p34CetvelleriBul(lines, tail, fnEnd) {
+    const cetveller = [];
+    let bekleyenEk = [];
+    let mode = 'skip', curCb = null, curStart = tail, i = tail;
+    while (i < fnEnd) {
+      const l = lines[i], st = l.trim();
+      if (!st) { i++; continue; }
+      if (editoryalBaslikMi(l) || editoryalTabloBaslarMi(lines, i)) {
+        if (mode === 'cetvel' && curCb !== null) {
+          let endC = i;
+          while (endC > curStart && !lines[endC - 1].trim()) endC--;
+          if (endC > curStart && /^\d{1,5}$/.test(lines[endC - 1].trim())) endC--;
+          curCb.raw = cetvelRawDilim(lines, curStart, endC, curCb.skip_lines);
+          if (curCb.raw.some((x) => x.trim())) {
+            if (bekleyenEk.length) {
+              curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+              bekleyenEk = [];
+            }
+            cetveller.push(curCb);
+          }
+          curCb = null;
+        }
+        bekleyenEk = [];
+        mode = 'editoryal';
+        i++;
+        continue;
+      }
+      const cb = cetvelBasligiCoz(lines, i, false);
+      if (cb) {
+        if (editoryalSatirBaglamiMi(lines, i, cb.skip_until, cb.is_upper)) { i++; continue; }
+        if (mode === 'editoryal' && !(cb.is_upper && tabloBenzeriDevamMi(lines, cb.skip_until))) { i++; continue; }
+        if (mode === 'cetvel' && curCb !== null) {
+          curCb.raw = cetvelRawDilim(lines, curStart, i, curCb.skip_lines);
+          if (curCb.raw.some((x) => x.trim())) {
+            if (bekleyenEk.length) {
+              curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+              bekleyenEk = [];
+            }
+            cetveller.push(curCb);
+          } else {
+            bekleyenEk.push(curCb);
+          }
+        }
+        mode = 'cetvel';
+        curCb = cb;
+        curStart = cb.skip_until + 1;
+        i = curStart;
+        continue;
+      }
+      i++;
+    }
+    if (mode === 'cetvel' && curCb !== null) {
+      curCb.raw = cetvelRawDilim(lines, curStart, fnEnd, curCb.skip_lines);
+      if (curCb.raw.some((x) => x.trim())) {
+        if (bekleyenEk.length) {
+          curCb.ek_anahtarlar = [...(curCb.ek_anahtarlar || []), ...bekleyenEk];
+          bekleyenEk = [];
+        }
+        cetveller.push(curCb);
+      }
+    }
+    return cetveller;
+  }
+
+  function p1OlasiligiVar(rawLines) {
+    if (rawLines.length < 5) return false;
+    for (const l of rawLines) {
+      const st = l.trim();
+      if (!st || st.length > 140) continue;
+      const nst = norm(st);
+      if ((nst.includes('sayili') || nst.includes('numarali')) &&
+          (nst.includes('cetvel') || nst.includes('tarife') || nst.includes('liste') || nst.includes('tablo'))) return true;
+      if (nst.startsWith('tablo') || nst.startsWith('çizelge')) return true;
+      if (new Set(['sira no', 'ek gösterge', 'ek göstergeler', 'derece', 'dereceler', 'yaş', 'vergi tutari', 'g.t.i.p. no']).has(nst) ||
+          nst.endsWith("tl'ye kadar") || nst.endsWith('tl’ye kadar')) return true;
+    }
+    return false;
+  }
+
+  function p1SatirlariAyir(rawLines, fn) {
+    const n = rawLines.length;
+    const parcalar = [];
+    let proseBuf = [];
+    let i = 0, bulundu = false;
+    while (i < n) {
+      const cb = cetvelBasligiCoz(rawLines, i, true);
+      let adsizBas = false;
+      if (!cb && tabloKolonBasligiMi(rawLines[i])) {
+        const sonS = sonrakiDoluSatirlar(rawLines, i + 1, 4);
+        if (sonS.length && sonS.slice(0, 2).some(([, s]) => tabloKolonBasligiMi(s) || isNumVal(s))) adsizBas = true;
+      }
+      if (!cb && !adsizBas && /(?:tl'ye kadar|tl’ye kadar)$/i.test(rawLines[i].trim())) {
+        const sonS = sonrakiDoluSatirlar(rawLines, i + 1, 3);
+        if (sonS.length && sonS[0][1].startsWith('%')) adsizBas = true;
+      }
+      if (cb || adsizBas) {
+        if (proseBuf.length) { parcalar.push(['prose', proseBuf]); proseBuf = []; }
+        const basIdx = cb ? cb.skip_until + 1 : i;
+        let j = basIdx;
+        const tabSatirlar = [];
+        while (j < n) {
+          if (j > basIdx && cetvelBasligiCoz(rawLines, j, true)) break;
+          const st = temizlePara(rawLines[j]);
+          if (j > basIdx + 2 && (/^\(\d+\)\s+\S/.test(st) || /^\(?(?:ek|değişik)\s+(?:fikra|cümle)(?![a-zçğıöşü])/.test(norm(st)))) {
+            if (st.length > 60 || st.endsWith('.')) break;
+          }
+          if (j > basIdx + 4 && st.length > 135 && st.endsWith('.') && !_CT_SEQ_DOT_RE.test(st) && !isProseNote(st) &&
+              (!st.includes('TL') || /(?:vergilendirilir|yetkilidir|esas alınır|uygulanır)\./i.test(st))) {
+            break;
+          }
+          tabSatirlar.push(rawLines[j]);
+          j++;
+        }
+        const { bloklar: tbTest } = cetvelGovdeCoz(tabSatirlar, fn);
+        if (tbTest.some((b) => b.t === 'tablo')) {
+          bulundu = true;
+          parcalar.push(cb ? ['tablo_cb', [cb, tabSatirlar]] : ['tablo', tabSatirlar]);
+        } else {
+          if (cb) proseBuf.push(...rawLines.slice(i, j));
+          else proseBuf.push(...tabSatirlar);
+        }
+        i = j;
+        continue;
+      }
+      proseBuf.push(rawLines[i]);
+      i++;
+    }
+    if (!bulundu) return null;
+    if (proseBuf.length) parcalar.push(['prose', proseBuf]);
+    return parcalar;
+  }
+
+  function duzMetinTemizle(s, refs) {
+    let txt = String(s || '')
+      .replace(/\*\*/g, '')
+      .replace(/\x0c/g, '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\\([^\w\s\\])/g, '$1')
+      .replace(/^#+[ \t]*/, '')
+      .replace(/==(?:[RGSMC0]::)?/g, '');
+    txt = txt.replace(/[ \t]*\[\^?(\d+)\]/g, (_, d) => {
+      const k = String(parseInt(d, 10));
+      if (refs && !refs.includes(k)) refs.push(k);
+      return `[${k}]`;
+    });
+    return txt.trim();
+  }
+
+  function hucreSatiriIsle(line, fn, refs, allowBareFn = true, prevTxt = '') {
+    const raw = String(line || '').trim();
+    const bold = raw.startsWith('**') && raw.endsWith('**') && raw.length > 4;
+    let s = duzMetinTemizle(raw, refs);
+    if (allowBareFn && s && _CT_DIGIT_RE.test(s)) {
+      const k = String(parseInt(s, 10));
+      if (fn && fn[k] && prevTxt) {
+        const pt = prevTxt.trimEnd();
+        if (pt.endsWith(')') || pt.endsWith('md.') || (pt === '0' && +k >= 10) ||
+            (!isNumVal(pt) && !_CT_SEQ_DOT_RE.test(pt) && !/\d$/.test(pt))) {
+          if (refs && !refs.includes(k)) refs.push(k);
+          return { s: `[${k}]`, bold, isBareFn: true };
+        }
+      }
+    }
+    const mTail = s.match(/^(.*\))\s+(\d{1,3})$/);
+    if (allowBareFn && mTail) {
+      const k = String(parseInt(mTail[2], 10));
+      if (fn && fn[k]) {
+        if (refs && !refs.includes(k)) refs.push(k);
+        s = `${mTail[1]}[${k}]`;
+      }
+    }
+    return { s, bold, isBareFn: false };
+  }
+
+  function hucreBloklari(rawLines, fn, refs) {
+    const bloklar = [];
+    let cur = [];
+    for (const l of rawLines) {
+      const st = l.trim();
+      if (!st) {
+        if (cur.length) { bloklar.push(cur); cur = []; }
+      } else {
+        const stC = temizlePara(st);
+        if (cur.length && (_CT_SEQ_DOT_RE.test(stC) || _CT_SUB_SEC_RE.test(stC) || isAltCetvel(stC) || isProseNote(stC))) {
+          bloklar.push(cur);
+          cur = [l];
+        } else {
+          cur.push(l);
+        }
+      }
+    }
+    if (cur.length) bloklar.push(cur);
+
+    const sonuc = [];
+    for (const b of bloklar) {
+      const parcalar = [];
+      let allBold = true;
+      for (const rawL of b) {
+        const prevT = parcalar.length ? parcalar[parcalar.length - 1] : '';
+        const { s, bold, isBareFn } = hucreSatiriIsle(rawL, fn, refs, true, prevT);
+        if (!s) continue;
+        if (!bold) allBold = false;
+        if (isBareFn && parcalar.length) {
+          parcalar[parcalar.length - 1] += s;
+        } else if (parcalar.length && s.startsWith('(') && (s.includes('md.)') || s.includes('Ek:') || s.includes('Değişik:') || s.includes('Mülga:') || s.includes('İptal:'))) {
+          parcalar[parcalar.length - 1] += ' ' + s;
+        } else if (parcalar.length && s && isLowerChar(s[0]) && (s.length >= 2 || !s.endsWith(')'))) {
+          const pt = parcalar[parcalar.length - 1];
+          if (pt && isAlphaChar(pt[pt.length - 1]) && (pt.length === 1 || '-–— '.includes(pt[pt.length - 2]))) {
+            parcalar[parcalar.length - 1] += s;
+          } else {
+            parcalar.push(s);
+          }
+        } else {
+          parcalar.push(s);
+        }
+      }
+      if (!parcalar.length) continue;
+      const txt = parcalar.join(' ').replace(/[ \t]+(?=\[\^?\d+\])/g, '').trim();
+      if (sonuc.length && /^(?:\[\^?\d+\])+$/.test(txt)) {
+        sonuc[sonuc.length - 1].txt += txt;
+        continue;
+      }
+      if (sonuc.length && /^(?:yaş|ve\s+yukari\s+yaş)$/.test(norm(txt)) && /^\d{1,2}(?:\s*[-–—]\s*\d{1,2})?$/.test(sonuc[sonuc.length - 1].txt)) {
+        sonuc[sonuc.length - 1].txt += ' ' + txt;
+        continue;
+      }
+      if (sonuc.length && /^\d{1,3}(?:[-/][a-zA-Z0-9]{1,3})?[).]$/.test(sonuc[sonuc.length - 1].txt)) {
+        if (!(sonuc[sonuc.length - 1].txt.endsWith('.') && tabloKolonBasligiMi(txt))) {
+          sonuc[sonuc.length - 1].txt += ' ' + txt;
+          sonuc[sonuc.length - 1].bold = sonuc[sonuc.length - 1].bold || allBold;
+          continue;
+        }
+      }
+      if (sonuc.length && isNotBas(txt) && /^\d{1,3}(?:[-/][a-zA-Z0-9]{1,3})?[).]/.test(sonuc[sonuc.length - 1].txt)) {
+        sonuc[sonuc.length - 1].txt += ' ' + txt;
+        continue;
+      }
+      sonuc.push({ txt, bold: allBold });
+    }
+    return sonuc;
+  }
+
+  function hizaHesapla(sutunlar, satirlar) {
+    const k = sutunlar.length;
+    const hizalar = [];
+    for (let j = 0; j < k; j++) {
+      let say = 0, top = 0;
+      for (const sat of satirlar) {
+        if (!Array.isArray(sat) || j >= sat.length) continue;
+        const v = sat[j].trim();
+        if (!v) continue;
+        top++;
+        if (isNumVal(v) || isAmtTok(v)) say++;
+      }
+      const nk = j < sutunlar.length ? norm(sutunlar[j]) : '';
+      if (j === 0 && (nk === 'no' || nk === 'sira no' || nk === 'sıra' || nk === 'sira' || nk === 'g.t.i.p. no' || nk === 'gtip')) hizalar.push('L');
+      else if (top > 0 && say / top >= 0.65) hizalar.push('R');
+      else hizalar.push('L');
+    }
+    return hizalar;
+  }
+
+  function mtvRowspanCoz(bloklar, idx, nBlok, sutunlar) {
+    const satirlar = [];
+    let i = idx;
+    const k = sutunlar.length;
+    let curTip = '', curMot = '', tipYazildi = false, motYazildi = false;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      if (t.length > 130 && t.endsWith('.')) break;
+      if (isVehCell(t) && !isAgeCell(t) && !isNumVal(t)) {
+        curTip = t; tipYazildi = false; curMot = ''; motYazildi = false; i++;
+        continue;
+      }
+      if (isEngCell(t) && !isAgeCell(t) && !isNumVal(t)) {
+        curMot = t; motYazildi = false; i++;
+        continue;
+      }
+      if (isAgeCell(t)) {
+        let val = '';
+        if (i + 1 < nBlok && (isNumVal(bloklar[i + 1].txt) || isAmtTok(bloklar[i + 1].txt))) {
+          val = bloklar[i + 1].txt;
+          i += 2;
+        } else i++;
+        const c0 = !tipYazildi ? curTip : '';
+        const c1 = !motYazildi ? curMot : '';
+        tipYazildi = true; motYazildi = true;
+        if (k === 4) satirlar.push([c0, c1, t, val]);
+        else if (k === 3) satirlar.push([c0 || c1, t, val]);
+        else satirlar.push([t, val]);
+        continue;
+      }
+      if (i + 1 < nBlok && (isNumVal(bloklar[i + 1].txt) || isAmtTok(bloklar[i + 1].txt))) {
+        const c0 = !tipYazildi ? curTip : '';
+        tipYazildi = true;
+        if (k === 3) satirlar.push([c0, t, bloklar[i + 1].txt]);
+        else satirlar.push([c0 ? `${c0} - ${t}` : t, bloklar[i + 1].txt]);
+        i += 2;
+        continue;
+      }
+      break;
+    }
+    return [satirlar, i];
+  }
+
+  function baslikSutunlariTopla(bloklar, start, nBlok) {
+    const rawH = [];
+    let j = start;
+    while (j < nBlok && rawH.length < 12) {
+      const t = bloklar[j].txt;
+      if (tabloKolonBasligiMi(t) || (bloklar[j].bold && t.length <= 38 && !_CT_SEQ_DOT_RE.test(t) && !_CT_SUB_SEC_RE.test(t) && !_CT_ROMEN_SEC_RE.test(t))) {
+        rawH.push(t);
+        j++;
+      } else if (new Set(['(TL)', '(YTL)', '(%)', '(A)', '(B)', 'Tutarı', 'Oranı', 'Olan']).has(t) && rawH.length) {
+        rawH[rawH.length - 1] += ' ' + t;
+        j++;
+      } else break;
+    }
+    if (rawH.length < 2) return [null, start, '', 0];
+    let hdrs = [];
+    for (const h of rawH) {
+      const nh = norm(h);
+      if (hdrs.length && (
+        new Set(['(tl)', '(ytl)', '(%)', '(da)', 'tutari', 'orani', 'olan', 'miktar', 'miktari', 'süresi', 'numarasi', 'adi']).has(nh) ||
+        new Set(['uygulanacak', 'asgari maktu', 'vergi', 'kanunla', 'satir']).has(norm(hdrs[hdrs.length - 1])) ||
+        (nh === 'adi' && (norm(hdrs[hdrs.length - 1]).endsWith('müdürlüğünün') || norm(hdrs[hdrs.length - 1]).endsWith('kurumunun')))
+      )) {
+        hdrs[hdrs.length - 1] += ' ' + h;
+      } else if (hdrs.length && nh.startsWith('ile ödenecek') && norm(hdrs[hdrs.length - 1]).includes('yaş')) {
+        hdrs[hdrs.length - 1] += ' ' + h;
+      } else {
+        hdrs.push(h);
+      }
+    }
+    const ilkYas = hdrs.findIndex((h) => isAgeCell(h));
+    if (ilkYas >= 1 && hdrs.slice(ilkYas).filter((h) => isAgeCell(h)).length >= 2) {
+      const yaslar = hdrs.slice(ilkYas).filter((h) => isAgeCell(h));
+      let leadHdrs = hdrs.slice(0, ilkYas).filter((h) => !norm(h).includes('taşitlarin yaşlari'));
+      const ustParcalar = hdrs.slice(0, ilkYas).filter((h) => norm(h).includes('taşitlarin yaşlari'));
+      if (!leadHdrs.length) leadHdrs = [hdrs[0]];
+      const ustBas = ustParcalar.join(' ').trim();
+      return [leadHdrs.concat(yaslar), j, ustBas, leadHdrs.length];
+    }
+    if (hdrs.length === 2 && (norm(hdrs[0]).includes('kanunla getirilen') || norm(hdrs[1]).includes('uygulanacak'))) {
+      hdrs = ['Konu / İşlem'].concat(hdrs);
+    }
+    const veriBloklar = bloklar.slice(j, Math.min(nBlok, j + 45)).filter((b) => !b.txt.startsWith('(') && !isNotBas(b.txt));
+    if (veriBloklar.length >= 4) {
+      const gIdx = [];
+      veriBloklar.forEach((b, idx) => { if (_CT_GTIP_RE.test(b.txt)) gIdx.push(idx); });
+      if (gIdx.length >= 2 && gIdx[1] - gIdx[0] >= 2 && gIdx[1] - gIdx[0] <= 6) {
+        const stride = gIdx[1] - gIdx[0];
+        while (hdrs.length > stride && hdrs.length >= 2) {
+          hdrs[hdrs.length - 2] += ' ' + hdrs[hdrs.length - 1];
+          hdrs.pop();
+        }
+      } else {
+        const seqIdx = [];
+        veriBloklar.forEach((b, idx) => { if (idx < 25 && ['1', '2', '3', '4'].includes(b.txt)) seqIdx.push(idx); });
+        if (seqIdx.length >= 2 && veriBloklar[seqIdx[0]].txt === '1') {
+          const iki = seqIdx.filter((idx) => idx > seqIdx[0] && veriBloklar[idx].txt === '2');
+          if (iki.length && iki[0] - seqIdx[0] >= 2 && iki[0] - seqIdx[0] <= 6) {
+            const stride = iki[0] - seqIdx[0];
+            while (hdrs.length > stride && hdrs.length >= 2) {
+              hdrs[hdrs.length - 2] += ' ' + hdrs[hdrs.length - 1];
+              hdrs.pop();
+            }
+          }
+        }
+      }
+    }
+    return [hdrs, j, '', 0];
+  }
+
+  function yatayYasTarifeCoz(bloklar, start, nBlok, hdrs, spanAlt, kLead = 1) {
+    const kAges = hdrs.length - kLead;
+    const satirlar = [];
+    let i = start, lastDataEndI = start;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      if (/^\(?(?:ek|değişik)\s+(?:fikra|cümle)(?![a-zçğıöşü])/.test(norm(t)) || /^[a-zçğıöşü]\)\s+/.test(t)) break;
+      if ((t.length > 45 && isLowerChar(t[0])) || (t.length > 120 && (t.endsWith('.') || t.endsWith(',')) && !isVehCell(t))) break;
+      if (t.length > 160 && t.endsWith('.')) break;
+      if (kLead > 1) {
+        if (isVehCell(t) && !isEngCell(t) && !isAgeCell(t)) {
+          let lblV = t, j = i + 1;
+          while (j < nBlok && isNotBas(bloklar[j].txt)) { lblV += ' ' + bloklar[j].txt; j++; }
+          satirlar.push({ bolum: lblV });
+          i = j;
+          continue;
+        }
+        const txtBlks = [];
+        let j = i;
+        while (j < nBlok && txtBlks.length < kLead) {
+          const bt = bloklar[j].txt;
+          if (editoryalBaslikMi(bt) || isProseNote(bt) || isAltCetvel(bt)) break;
+          if (/^\(?(?:ek|değişik)\s+(?:fikra|cümle)(?![a-zçğıöşü])/.test(norm(bt)) || /^[a-zçğıöşü]\)\s+/.test(bt)) break;
+          if ((bt.length > 45 && isLowerChar(bt[0])) || (bt.length > 120 && (bt.endsWith('.') || bt.endsWith(',')) && !isVehCell(bt))) break;
+          if (bt.length > 160 && bt.endsWith('.')) break;
+          if (isVehCell(bt) && !isEngCell(bt) && !isAgeCell(bt)) break;
+          if (isNumVal(bt) || isAmtTok(bt)) break;
+          if (isNotBas(bt) && txtBlks.length) {
+            txtBlks[txtBlks.length - 1] += ' ' + bt;
+            j++;
+            continue;
+          }
+          txtBlks.push(bt);
+          j++;
+        }
+        const numBlks = [];
+        let kv = j;
+        const needN = kAges + Math.max(kLead - txtBlks.length, 0);
+        while (kv < nBlok && numBlks.length < needN) {
+          const vt = bloklar[kv].txt;
+          if (isNumVal(vt) || isAmtTok(vt)) { numBlks.push(vt); kv++; }
+          else break;
+        }
+        if (numBlks.length >= kAges && txtBlks.length) {
+          const ages = numBlks.slice(numBlks.length - kAges);
+          let lead = txtBlks.concat(numBlks.slice(0, numBlks.length - kAges));
+          if (lead.length === kLead - 1 && kLead === 3) {
+            const l0 = lead[0].toLowerCase();
+            lead = (l0.includes('cm³') || l0.includes('cm3')) ? [lead[0], '', lead[1]] : ['', lead[0], lead[1]];
+          } else if (lead.length < kLead) {
+            while (lead.length < kLead) lead.push('');
+          } else if (lead.length > kLead) {
+            lead = lead.slice(0, kLead - 1).concat([lead.slice(kLead - 1).join(' ')]);
+          }
+          satirlar.push(lead.concat(ages));
+          i = kv;
+          lastDataEndI = kv;
+        } else if (numBlks.length && txtBlks.length) {
+          const lead = txtBlks.slice(0, kLead);
+          while (lead.length < kLead) lead.push('');
+          const ag = numBlks.slice(0, kAges);
+          while (ag.length < kAges) ag.push('');
+          satirlar.push(lead.concat(ag));
+          i = kv;
+          lastDataEndI = kv;
+        } else {
+          if (!satirlar.length && t.length > 60) break;
+          let lblB = txtBlks.length ? txtBlks.join(' ') : t;
+          let nxt = txtBlks.length ? j : i + 1;
+          while (nxt < nBlok && isNotBas(bloklar[nxt].txt)) { lblB += ' ' + bloklar[nxt].txt; nxt++; }
+          satirlar.push({ bolum: lblB });
+          i = nxt;
+        }
+        continue;
+      }
+
+      let lbl = t, j = i + 1;
+      while (j < nBlok && isNotBas(bloklar[j].txt)) { lbl += ' ' + bloklar[j].txt; j++; }
+      const vals = [];
+      let kv = j;
+      while (kv < nBlok && vals.length < kAges) {
+        const vt = bloklar[kv].txt;
+        if (isNumVal(vt) || isAmtTok(vt)) { vals.push(vt); kv++; }
+        else break;
+      }
+      if (vals.length === kAges) {
+        satirlar.push([lbl].concat(vals));
+        i = kv;
+        lastDataEndI = kv;
+      } else if (vals.length) {
+        while (vals.length < kAges) vals.push('');
+        satirlar.push([lbl].concat(vals));
+        i = kv;
+        lastDataEndI = kv;
+      } else {
+        satirlar.push({ bolum: lbl });
+        i = j;
+      }
+    }
+    if (satirlar.length && !Array.isArray(satirlar[satirlar.length - 1])) {
+      while (satirlar.length && !Array.isArray(satirlar[satirlar.length - 1])) satirlar.pop();
+      i = lastDataEndI;
+    }
+    if (!satirlar.some(Array.isArray)) return null;
+    return [{ t: 'tablo', alt: spanAlt, sutunlar: hdrs, hizalar: hizaHesapla(hdrs, satirlar), satirlar }, i];
+  }
+
+  function ekGostergeIzgaraCoz(bloklar, start, nBlok, hdrs) {
+    const k = hdrs.length;
+    const satirlar = [];
+    let i = start;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      if (_CT_ROMEN_SEC_RE.test(t)) { satirlar.push({ bolum: t }); i++; continue; }
+      const labels = [];
+      let j = i;
+      while (j < nBlok && labels.length < 12) {
+        const lt = bloklar[j].txt;
+        if (editoryalBaslikMi(lt) || isProseNote(lt) || isAltCetvel(lt) || _CT_ROMEN_SEC_RE.test(lt)) break;
+        if (_CT_DEG_VAL_RE.test(lt) || _CT_EG_VAL_RE.test(lt)) break;
+        labels.push(lt);
+        j++;
+      }
+      const degs = [];
+      let kd = j;
+      while (kd < nBlok && degs.length < 30 && _CT_DEG_VAL_RE.test(bloklar[kd].txt)) { degs.push(bloklar[kd].txt); kd++; }
+      const egs = [];
+      let ke = kd;
+      while (ke < nBlok && egs.length < 30 && _CT_EG_VAL_RE.test(bloklar[ke].txt)) { egs.push(bloklar[ke].txt); ke++; }
+
+      if (labels.length && degs.length && egs.length) {
+        if (labels.length === 1 && degs.length === egs.length) {
+          for (let ir = 0; ir < degs.length; ir++) {
+            const lb = ir === 0 ? labels[0] : '';
+            satirlar.push(k >= 3 ? [lb, degs[ir], egs[ir]] : [(lb + (lb ? ' ' : '') + degs[ir]).trim(), egs[ir]]);
+          }
+          i = ke; continue;
+        }
+        if (labels.length === egs.length && degs.length === 1) {
+          for (let ir = 0; ir < labels.length; ir++) {
+            const dv = ir === 0 ? degs[0] : '';
+            satirlar.push(k >= 3 ? [labels[ir], dv, egs[ir]] : [labels[ir], egs[ir]]);
+          }
+          i = ke; continue;
+        }
+        if (labels.length >= 2 && degs.length === 1 && egs.length === 1) {
+          for (const lb of labels.slice(0, -1)) satirlar.push({ bolum: lb });
+          const lastLb = labels[labels.length - 1];
+          satirlar.push(k >= 3 ? [lastLb, degs[0], egs[0]] : [lastLb, egs[0]]);
+          i = ke; continue;
+        }
+        const adet = Math.min(degs.length, egs.length);
+        labels.forEach((lb, il) => {
+          if (il === labels.length - 1) {
+            for (let ir = 0; ir < adet; ir++) {
+              satirlar.push(k >= 3 ? [ir === 0 ? lb : '', degs[ir], egs[ir]] : [ir === 0 ? lb : degs[ir], egs[ir]]);
+            }
+          } else satirlar.push({ bolum: lb });
+        });
+        i = egs.length > adet ? kd + adet : ke;
+        continue;
+      }
+      if (!labels.length && degs.length && degs.length === egs.length) {
+        const pad = Array(Math.max(k - 2, 0)).fill('');
+        for (let ir = 0; ir < degs.length; ir++) satirlar.push(pad.concat([degs[ir], egs[ir]]));
+        i = ke; continue;
+      }
+      if (labels.length && !degs.length && !egs.length) {
+        if (labels.length === 1 && labels[0].length > 200 && labels[0].endsWith('.')) break;
+        for (const lb of labels) satirlar.push({ bolum: lb });
+        i = j; continue;
+      }
+      break;
+    }
+    if (!satirlar.some(Array.isArray)) return null;
+    const outHdrs = k > 3 ? hdrs.slice(0, 3) : hdrs;
+    return [{ t: 'tablo', alt: '', sutunlar: outHdrs, hizalar: hizaHesapla(outHdrs, satirlar), satirlar }, i];
+  }
+
+  function hiyerarsikTarifeCoz(bloklar, start, nBlok, hdrs = null) {
+    const win = bloklar.slice(start, Math.min(nBlok, start + 60));
+    const sayAmt = win.filter((b) => isAmtTok(b.txt)).length;
+    const sayHiy = win.filter((b) => _CT_ROMEN_SEC_RE.test(b.txt) || _CT_SEQ_DOT_RE.test(b.txt) || _CT_SUB_SEC_RE.test(b.txt)).length;
+    if (sayAmt < 2 || sayHiy + sayAmt < 4) return null;
+    let ciftMi = Boolean(hdrs && hdrs.length === 3);
+    if (!ciftMi && !hdrs) {
+      for (let j = start; j < Math.min(nBlok - 1, start + 50); j++) {
+        if (isAmtTok(bloklar[j].txt) && isAmtTok(bloklar[j + 1].txt)) { ciftMi = true; break; }
+      }
+    }
+    let sutunlar;
+    if (hdrs && (hdrs.length === 2 || hdrs.length === 3)) {
+      sutunlar = hdrs;
+      ciftMi = hdrs.length === 3;
+    } else {
+      sutunlar = ciftMi ? ['Konu / İşlem', 'Kanunla Getirilen', 'Uygulanacak'] : ['Konu / İşlem', 'Oran / Tutar'];
+    }
+    const satirlar = [];
+    let i = start;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      if (t.replace(/\[(\d+)\]/g, '$1').length > 220 && !isAmtTok(t)) break;
+      if (!hdrs) {
+        const rhSub = baslikSutunlariTopla(bloklar, i, nBlok);
+        if (rhSub[0] && rhSub[0].length === 3 && norm(rhSub[0][1]).includes('kanunla getirilen')) {
+          sutunlar = rhSub[0]; ciftMi = true; i = rhSub[1];
+          continue;
+        }
+      }
+      if (isAmtTok(t)) {
+        if (satirlar.length && Array.isArray(satirlar[satirlar.length - 1]) && !satirlar[satirlar.length - 1][satirlar[satirlar.length - 1].length - 1]) {
+          satirlar[satirlar.length - 1][satirlar[satirlar.length - 1].length - 1] = t;
+        }
+        i++; continue;
+      }
+      const vals = [];
+      let j = i + 1;
+      const maxV = ciftMi ? 2 : 1;
+      while (j < nBlok && vals.length < maxV) {
+        const tv = bloklar[j].txt;
+        if (isAmtTok(tv)) { vals.push(tv); j++; }
+        else break;
+      }
+      if (!vals.length && (_CT_ROMEN_SEC_RE.test(t) || (bloklar[i].bold && t.length < 70))) {
+        satirlar.push({ bolum: t }); i = j; continue;
+      }
+      if (ciftMi) {
+        if (vals.length === 0) satirlar.push([t, '', '']);
+        else if (vals.length === 1) satirlar.push([t, '', vals[0]]);
+        else satirlar.push([t, vals[0], vals[1]]);
+      } else {
+        satirlar.push([t, vals.length ? vals[0] : '']);
+      }
+      i = j;
+    }
+    if (satirlar.filter(Array.isArray).length < 2) return null;
+    return [{ t: 'tablo', alt: '', sutunlar, hizalar: hizaHesapla(sutunlar, satirlar), satirlar }, i];
+  }
+
+  function baslikliIzgaraCoz(bloklar, start, nBlok) {
+    const resH = baslikSutunlariTopla(bloklar, start, nBlok);
+    if (!resH || !resH[0]) return null;
+    const [hdrs, j, spanAlt, kLead] = resH;
+    if (hdrs.length < 2) return null;
+    if (kLead) return yatayYasTarifeCoz(bloklar, j, nBlok, hdrs, spanAlt, kLead);
+
+    const nhJoin = hdrs.map((x) => norm(x)).join(' ');
+    if ((nhJoin.includes('silindir') || nhJoin.includes('taşit') || nhJoin.includes('koltuk') || nhJoin.includes('kalkiş')) &&
+        (nhJoin.includes('yaş') || nhJoin.includes('tutar') || nhJoin.includes('vergi'))) {
+      const [sats, endI] = mtvRowspanCoz(bloklar, j, nBlok, hdrs);
+      if (sats.length) return [{ t: 'tablo', alt: spanAlt, sutunlar: hdrs, hizalar: hizaHesapla(hdrs, sats), satirlar: sats }, endI];
+    }
+    if (nhJoin.includes('kanunla getirilen') ||
+        (nhJoin.includes('uygulanacak') && !nhJoin.includes('vergi tutari') && !nhJoin.includes('gtip') && !nhJoin.includes('g.t.i.p')) ||
+        nhJoin.includes('kağidin cinsi') || nhJoin.includes('harç tutari')) {
+      const ht = hiyerarsikTarifeCoz(bloklar, j, nBlok, hdrs.slice(0, 3));
+      if (ht) return ht;
+    }
+    if ((nhJoin.includes('ek gösterge') || nhJoin.includes('derece')) && !nhJoin.includes('gtip') && !nhJoin.includes('g.t.i.p') && !nhJoin.includes('sira no')) {
+      const egTab = ekGostergeIzgaraCoz(bloklar, j, nBlok, hdrs);
+      if (egTab) return egTab;
+    }
+    if (bloklar.slice(j, Math.min(nBlok, j + 10)).some((b) => _CT_ROMEN_SEC_RE.test(b.txt))) {
+      const ht = hiyerarsikTarifeCoz(bloklar, j, nBlok, hdrs.slice(0, 3));
+      if (ht) return ht;
+    }
+
+    const k = hdrs.length;
+    const satirlar = [];
+    let i = j;
+    const n0 = norm(hdrs[0]);
+    const siraModu = n0 === 'sira no' || n0 === 'sira' || n0 === 'no';
+    const gtipModu = n0.includes('g.t.i.p') || n0.includes('gtip');
+    let beklenenNo = 1;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      if (t.length > 160 && t.endsWith('.')) break;
+      if (gtipModu && !_CT_GTIP_RE.test(t) && (t.startsWith('(') || _CT_SUB_SEC_RE.test(t) || (bloklar[i].bold && t.length <= 100))) {
+        let hasGtipSoon = false;
+        for (let m_ = i + 1; m_ < Math.min(nBlok, i + 4); m_++) if (_CT_GTIP_RE.test(bloklar[m_].txt)) { hasGtipSoon = true; break; }
+        if (hasGtipSoon) { satirlar.push({ bolum: t }); i++; continue; }
+      }
+      if (!gtipModu && !siraModu && _CT_SUB_SEC_RE.test(t)) { satirlar.push({ bolum: t }); i++; continue; }
+      if (i + k > nBlok) break;
+      const row = [];
+      for (let c = 0; c < k; c++) row.push(bloklar[i + c].txt);
+      if (siraModu && _CT_DIGIT_RE.test(row[0])) {
+        beklenenNo = parseInt(row[0], 10) + 1;
+        i += k;
+        while (i < nBlok && !_CT_DIGIT_RE.test(bloklar[i].txt) && !isAltCetvel(bloklar[i].txt) && !isProseNote(bloklar[i].txt) && bloklar[i].txt.length <= 120) {
+          if (editoryalBaslikMi(bloklar[i].txt)) break;
+          if (isNotBas(bloklar[i].txt) || (i + 1 < nBlok && bloklar[i + 1].txt === String(beklenenNo))) {
+            row[row.length - 1] += ' ' + bloklar[i].txt;
+            i++;
+          } else break;
+        }
+      } else if (gtipModu && _CT_GTIP_RE.test(row[0])) {
+        i += k;
+        while (i < nBlok && isNotBas(bloklar[i].txt)) { row[1] += ' ' + bloklar[i].txt; i++; }
+      } else {
+        i += k;
+      }
+      satirlar.push(row);
+    }
+    if (!satirlar.length) return null;
+    return [{ t: 'tablo', alt: spanAlt, sutunlar: hdrs, hizalar: hizaHesapla(hdrs, satirlar), satirlar }, i];
+  }
+
+  function numaraliListeCoz(bloklar, start, nBlok) {
+    const itemSay = bloklar.slice(start, Math.min(nBlok, start + 40)).filter((b) => _CT_SEQ_DOT_RE.test(b.txt)).length;
+    if (itemSay < 2) return null;
+    const satirlar = [];
+    let tutarVar = false;
+    let i = start;
+    const canCont = (jj) => {
+      if (jj >= nBlok) return false;
+      const bt = bloklar[jj].txt;
+      if (isNotBas(bt)) return true;
+      return !bloklar[jj].bold && !isUpper(bt) && !_CT_SEQ_DOT_RE.test(bt) && !_CT_SUB_SEC_RE.test(bt) &&
+        !isAltCetvel(bt) && !editoryalBaslikMi(bt) && !isProseNote(bt) && !isAmtTok(bt) && !isNumVal(bt) &&
+        bt.length <= 120 && jj + 1 < nBlok && (_CT_SEQ_DOT_RE.test(bloklar[jj + 1].txt) || _CT_SUB_SEC_RE.test(bloklar[jj + 1].txt));
+    };
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      const ms = t.match(_CT_SUB_SEC_RE);
+      if (ms && (isUpper(t) || (t.length <= 85 && !t.endsWith('.')))) {
+        satirlar.push({ bolum: t }); i++; continue;
+      }
+      const mn = t.match(_CT_SEQ_DOT_RE);
+      if (mn) {
+        const no = mn[1];
+        let acik = (mn[3] || mn[4] || '').trim();
+        let j = i + 1;
+        while (j < nBlok && canCont(j)) { acik = (acik + ' ' + bloklar[j].txt).trim(); j++; }
+        const acikSade = acik.replace(NOT_RE, '').replace(_FN_REF_ALL_RE, '').trim();
+        if (!acikSade && j < nBlok) {
+          const nt = bloklar[j].txt;
+          if (!_CT_SEQ_DOT_RE.test(nt) && !_CT_SUB_SEC_RE.test(nt) && !isAltCetvel(nt) && !editoryalBaslikMi(nt) && !isAmtTok(nt)) {
+            acik = (acik + ' ' + nt).trim();
+            j++;
+            while (j < nBlok && canCont(j)) { acik = (acik + ' ' + bloklar[j].txt).trim(); j++; }
+          }
+        }
+        let tutar = '';
+        if (j < nBlok && (isAmtTok(bloklar[j].txt) || ((tutarVar || !/^\d{4}$/.test(bloklar[j].txt)) && isNumVal(bloklar[j].txt)))) {
+          if (!_CT_SEQ_DOT_RE.test(bloklar[j].txt)) {
+            tutar = bloklar[j].txt;
+            tutarVar = true;
+            j++;
+          }
+        }
+        satirlar.push([no, acik, tutar]);
+        i = j;
+        continue;
+      }
+      if (t.length <= 95 && !t.endsWith('.') && (bloklar[i].bold || isUpper(t))) {
+        satirlar.push({ bolum: t }); i++; continue;
+      }
+      break;
+    }
+    if (satirlar.filter(Array.isArray).length < 2) return null;
+    let sutunlar;
+    if (tutarVar) {
+      sutunlar = ['No', 'Kurum / Açıklama', 'Tutar / Oran'];
+    } else {
+      sutunlar = ['No', 'Kurum / Açıklama'];
+      for (const s of satirlar) if (Array.isArray(s)) s.length = 2;
+    }
+    return [{ t: 'tablo', alt: '', sutunlar, hizalar: hizaHesapla(sutunlar, satirlar), satirlar }, i];
+  }
+
+  function anahtarDegerCoz(bloklar, start, nBlok) {
+    const kv = [];
+    let i = start;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t) || isProseNote(t) || isAltCetvel(t)) break;
+      const m = t.match(/^([^:]{2,50}):\s+(.+)$/);
+      if (m && !isNotBas(t)) { kv.push([m[1].trim(), m[2].trim()]); i++; }
+      else break;
+    }
+    if (kv.length >= 3) {
+      return [{ t: 'tablo', alt: '', sutunlar: ['Alan', 'Bilgi / Değer'], hizalar: ['L', 'L'], satirlar: kv }, i];
+    }
+    return null;
+  }
+
+  function cetvelGovdeCoz(rawLines, fn) {
+    const refs = [];
+    const bloklar = hucreBloklari(rawLines, fn, refs);
+    const out = [];
+    let i = 0;
+    const nBlok = bloklar.length;
+    while (i < nBlok) {
+      const t = bloklar[i].txt;
+      if (editoryalBaslikMi(t)) break;
+      if (FN_REF_ONLY.test(t)) {
+        if (out.length && (out[out.length - 1].t === 'p' || out[out.length - 1].t === 'baslik')) out[out.length - 1].metin += t;
+        i++; continue;
+      }
+      if (isAltCetvel(t)) { out.push({ t: 'baslik', metin: t }); i++; continue; }
+      if (isNotBas(t) && !_CT_SEQ_DOT_RE.test(t)) { out.push({ t: 'p', metin: t }); i++; continue; }
+      if (isProseNote(t)) { out.push({ t: 'p', metin: t }); i++; continue; }
+      if (!tabloKolonBasligiMi(t) && !_CT_ROMEN_SEC_RE.test(t) && i + 1 < nBlok) {
+        const nh = baslikSutunlariTopla(bloklar, i + 1, nBlok);
+        if (nh && nh[0] && t.length <= 120 && !t.endsWith('.') && !_CT_SEQ_DOT_RE.test(t)) {
+          out.push({ t: 'baslik', metin: t }); i++; continue;
+        }
+      }
+      const res = baslikliIzgaraCoz(bloklar, i, nBlok) ||
+        hiyerarsikTarifeCoz(bloklar, i, nBlok) ||
+        numaraliListeCoz(bloklar, i, nBlok) ||
+        anahtarDegerCoz(bloklar, i, nBlok);
+      if (res) {
+        const [tab, ni] = res;
+        if (out.length && out[out.length - 1].t === 'baslik' && !tab.alt) tab.alt = out.pop().metin;
+        out.push(tab);
+        i = ni;
+        continue;
+      }
+      if (bloklar[i].bold || (t.length <= 85 && !t.endsWith('.') && !isNotBas(t))) out.push({ t: 'baslik', metin: t });
+      else out.push({ t: 'p', metin: t });
+      i++;
+    }
+    return { bloklar: out, refs };
+  }
+
+  function tabloDuzMetinler(bloklar) {
+    const out = [];
+    for (const b of bloklar) {
+      if (b.t === 'p') {
+        const txt = (b.metin || '').trim();
+        if (txt) { b._pi = out.length; out.push(txt); }
+      } else if (b.t === 'baslik') {
+        const txt = (b.metin || '').trim();
+        if (txt) out.push(txt);
+      } else if (b.t === 'tablo') {
+        const alt = (b.alt || '').trim();
+        if (alt) out.push(alt);
+        const sut = (b.sutunlar || []).map((x) => String(x).trim()).filter(Boolean);
+        if (sut.length) out.push(sut.join(' | '));
+        for (const sat of b.satirlar || []) {
+          if (Array.isArray(sat)) {
+            const vals = sat.map((x) => String(x).trim()).filter(Boolean);
+            if (vals.length) out.push(vals.join(' | '));
+          } else {
+            const txt = String(sat.bolum || '').trim();
+            if (txt) out.push(txt);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   function parse(md) {
     const t = prep(md);
     const L = t.split('\n');
     let end = L.length;
     for (let i = 0; i < L.length; i++) {
-      if (son(L[i])) { end = i; break; }
+      if (son(L[i])) {
+        end = i;
+        while (end > 0 && !L[end - 1].trim()) end--;
+        if (end > 0 && /^\d{1,5}$/.test(L[end - 1].trim())) end--;
+        break;
+      }
     }
     const { fn, fnStart } = fnParse(L, end);
     if (fnStart !== null && fnStart < end) end = fnStart;
@@ -687,7 +2091,11 @@
     const pre = [];
     let pend = [];
     let cur = null;
+    let curInArts = false;
     const genelFns = new Set();
+    let inCetvel = false;
+    const atilanCurlar = [];
+    const curSec = () => Object.keys(stack).sort((a, b) => +a - +b).map((k) => stack[k].txt);
 
     const flushPend = () => {
       if (pend.length) {
@@ -700,6 +2108,8 @@
       const l = L[i];
       const h = parseHead(l);
       if (h) {
+        inCetvel = false;
+        if (cur && !curInArts && cur.lines.some((x) => x.trim())) atilanCurlar.push([cur, curSec()]);
         const rawItems = [];
         for (const x of pend) {
           if (!x.trim()) continue;
@@ -759,17 +2169,17 @@
         }
         if (sonAnahat) delete sonAnahat._fns;
 
-        const sec = Object.keys(stack).sort((a, b) => +a - +b).map((k) => stack[k].txt);
-        const art = { k: h.key, title, titleFns: [...new Set(titleFns)], sec, lines: [], paras: [], fns: [], sondeg: '' };
+        const sec = curSec();
+        const art = { k: h.key, title, titleFns: [...new Set(titleFns)], sec, lines: [], paras: [], fns: [], sondeg: '', cetvel: false, tabloBloklar: null };
         if (seen.has(h.key)) {
-          cur = art; // yinelenen madde: at
+          cur = art; curInArts = false; // yinelenen madde: at
           if (h.rest) cur.lines.push(h.rest);
           continue;
         }
         seen.add(h.key);
         arts.push(art);
         nodes.push({ t: 'M', key: h.key });
-        cur = art;
+        cur = art; curInArts = true;
         if (h.rest) cur.lines.push(h.rest);
         continue;
       }
@@ -787,6 +2197,20 @@
           while (cur.lines.length && !cur.lines[cur.lines.length - 1].trim()) cur.lines.pop();
           cur.lines.push(l);
         } else pre.push(l);
+        continue;
+      }
+      const sClean = temizlePara(s);
+      if (inCetvel) {
+        if (BIRIM_RE.test(norm(sClean)) || /^(?:ek|geçici|mükerrer)\s+maddeler?\s*:?$/.test(norm(sClean))) {
+          inCetvel = false;
+        } else {
+          (cur ? cur.lines : pre).push(l);
+          continue;
+        }
+      } else if (cur && sClean.length <= 85 && !/[.,;]$/.test(sClean) && norm(sClean) !== 'ek' && !editoryalBaslikMi(sClean) && cetvelBasligiCozHam(sClean)) {
+        inCetvel = true;
+        flushPend();
+        cur.lines.push(l);
         continue;
       }
       if (!zorunlu.has(i) && bodyLine(l)) {
@@ -810,22 +2234,127 @@
       const g = {
         k: 'giris', title: 'Başlangıç', titleFns: [], sec: [],
         lines: pre.filter((x) => !x.trim() || (bodyLine(x) && !META_RE.test(x))),
-        paras: [], fns: [], sondeg: '',
+        paras: [], fns: [], sondeg: '', cetvel: false, tabloBloklar: null,
       };
       arts.unshift(g);
       nodes.unshift({ t: 'M', key: 'giris' });
     }
 
+    // P2 (son madde / bölüm içi müstakil cetveller) ve P3/P4 (son..fnStart arası cetveller)
+    const cetvelParcalari = [];
+    let p2Hedef = null;
+    if (arts.length) {
+      const sonM = arts[arts.length - 1];
+      p2Hedef = (cur && cur.lines.length > sonM.lines.length) ? cur : sonM;
+      if (cur && cur !== p2Hedef && !curInArts && cur.lines.some((x) => x.trim())) {
+        atilanCurlar.push([cur, curSec()]);
+      }
+    }
+    const midHedefler = arts.filter((a) => a !== p2Hedef).map((a) => [a, a.sec]).concat(atilanCurlar);
+    for (const [midM, ownPath] of midHedefler) {
+      if (!midM.lines.some((x) => { const tx = x.trim(); return tx && tx.length <= 95 && cetvelBasligiCozHam(temizlePara(tx)); })) continue;
+      const p2Mid = p2CetvelleriAyir(midM.lines);
+      if (!p2Mid) continue;
+      const badMid = p2Mid[1].some((c_) => c_.raw.some((x) => {
+        const xs = x.trim();
+        return /^\((?:\d+|ek\s+fikra|değişik\s+fikra)(?![a-zçğıöşü])/.test(norm(xs)) ||
+          (xs.length > 160 && xs.endsWith('.')) ||
+          Boolean(parseHead(xs, true));
+      }));
+      if (badMid) continue;
+      midM.lines = p2Mid[0];
+      if (ownPath && ownPath.length) {
+        let tAlt = ownPath[ownPath.length - 1];
+        if (tAlt.includes(':') && BIRIM_RE.test(norm(tAlt.split(':', 1)[0]))) {
+          tAlt = tAlt.slice(tAlt.indexOf(':') + 1).trim();
+        }
+        for (const c_ of p2Mid[1]) if (!c_.title && tAlt) c_.title = tAlt;
+      }
+      cetvelParcalari.push(...p2Mid[1]);
+    }
+    if (p2Hedef) {
+      const p2Parcalar = p2CetvelleriAyir(p2Hedef.lines);
+      if (p2Parcalar) {
+        p2Hedef.lines = p2Parcalar[0];
+        cetvelParcalari.push(...p2Parcalar[1]);
+      }
+    }
+    const fnEnd = fnStart !== null ? fnStart : L.length;
+    if (end < fnEnd) cetvelParcalari.push(...p34CetvelleriBul(L, end, fnEnd));
+
+    const cetveller = [], cetvelOgeleri = [], cetvelHarita = Object.create(null);
+    if (cetvelParcalari.length) nodes.push({ t: 'H', lvl: 1, txt: 'Cetveller' });
+    const kullanilanKeys = new Set(arts.map((a) => a.k));
+    cetvelParcalari.forEach((cBilgi, cIdx0) => {
+      const cIdx = cIdx0 + 1;
+      const key = cetvelAnahtarSec(cBilgi, kullanilanKeys);
+      kullanilanKeys.add(key);
+      const cm = {
+        k: key, label: cBilgi.label, title: cBilgi.title,
+        titleFns: cBilgi.title_fns || [], sec: ['Cetveller'],
+        lines: cBilgi.raw, paras: [], fns: [], sondeg: '',
+        cetvel: true, tabloBloklar: null,
+      };
+      arts.push(cm);
+      nodes.push({ t: 'M', key });
+      cetveller.push(key);
+      cetvelOgeleri.push({ key, label: cm.label, title: cm.title, inline: false });
+      cetvelHaritaKaydet(cetvelHarita, key, cBilgi, cIdx);
+      for (const ekCb of (cBilgi.ek_anahtarlar || [])) cetvelHaritaKaydet(cetvelHarita, key, ekCb, cIdx);
+    });
+
     const idx = {};
     arts.forEach((a, i) => {
       idx[a.k] = i;
-      a.paras = paras(a.lines);
-      const refSet = new Set(a.titleFns);
+      let extraRefs = [];
+      if (a.cetvel) {
+        const res = cetvelGovdeCoz(a.lines, fn);
+        extraRefs = res.refs;
+        a.tabloBloklar = res.bloklar;
+        a.paras = tabloDuzMetinler(res.bloklar);
+      } else {
+        const p1Parcalar = p1OlasiligiVar(a.lines) ? p1SatirlariAyir(a.lines, fn) : null;
+        if (!p1Parcalar) {
+          a.paras = paras(a.lines);
+          a.tabloBloklar = null;
+        } else {
+          const bloklar = [];
+          for (const [tip, veri] of p1Parcalar) {
+            if (tip === 'prose') {
+              for (const p of paras(veri)) if (p.trim()) bloklar.push({ t: 'p', metin: p });
+            } else if (tip === 'tablo_cb') {
+              const [cb, tLines] = veri;
+              const res = cetvelGovdeCoz(tLines, fn);
+              extraRefs.push(...res.refs);
+              const subBaslik = cb.label + (cb.title ? ' — ' + cb.title : '');
+              let ilklendi = false;
+              for (const tb of res.bloklar) {
+                if (tb.t === 'tablo' && !ilklendi) {
+                  tb.cetvel_meta = cb;
+                  if (!tb.alt) tb.alt = subBaslik;
+                  ilklendi = true;
+                }
+              }
+              if (!ilklendi) bloklar.push({ t: 'baslik', metin: subBaslik });
+              bloklar.push(...res.bloklar);
+            } else {
+              const res = cetvelGovdeCoz(veri, fn);
+              extraRefs.push(...res.refs);
+              bloklar.push(...res.bloklar);
+            }
+          }
+          a.tabloBloklar = bloklar;
+          a.paras = tabloDuzMetinler(bloklar);
+        }
+      }
+      a.lines = null;
+
+      const refSet = new Set([...(a.titleFns || []), ...extraRefs]);
       for (const p of a.paras) {
         const ms = p.match(/\[\^?(\d+)\]/g);
         if (ms) ms.forEach((n) => refSet.add(String(parseInt(n.replace(/\D/g, ''), 10))));
       }
-      a.fns = [...refSet].sort((x, y) => +x - +y);
+      a.fns = [...refSet].filter((x) => fn[x] || a.paras.some((p) => p.includes(`[${x}]`)) || a.titleFns.includes(x)).sort((x, y) => +x - +y);
       let best = '';
       for (const p of a.paras) {
         NOT_RE.lastIndex = 0;
@@ -844,26 +2373,112 @@
       a.sondeg = best;
     });
 
+    // P1 (madde içi satır arası cetvel/tarife/tablo) ve cetvel öge indekslemesi
+    let p1Sayac = cetveller.length;
+    const p1Ogeler = [];
+    for (const a of arts) {
+      if (a.cetvel || !a.tabloBloklar) continue;
+      const basliklar = [];
+      for (const b of a.tabloBloklar) {
+        if (b.t === 'tablo' && b.cetvel_meta) basliklar.push([b.cetvel_meta, b.alt || '']);
+      }
+      if (basliklar.length) {
+        for (const [cb, alt] of basliklar) {
+          p1Sayac++;
+          p1Ogeler.push({ key: a.k, label: cb.label, title: cb.title || alt, inline: true, mLabel: etiket(a.k) });
+          cetvelHaritaKaydet(cetvelHarita, a.k, cb, p1Sayac);
+        }
+      } else if (a.tabloBloklar.some((b) => b.t === 'tablo')) {
+        const tbFirst = a.tabloBloklar.find((b) => b.t === 'tablo');
+        p1Ogeler.push({ key: a.k, label: etiket(a.k) + ' (Tablo)', title: a.title || (tbFirst && tbFirst.alt) || '', inline: true, mLabel: etiket(a.k) });
+      }
+    }
+    const tumCetvelOgeleri = p1Ogeler.length ? p1Ogeler.concat(cetvelOgeleri) : cetvelOgeleri;
     const genelFnsArr = [...genelFns].filter((x) => fn[x]).sort((x, y) => +x - +y);
-    return { arts, fn, idx, nodes, genelFns: genelFnsArr };
+    return { arts, fn, idx, nodes, genelFns: genelFnsArr, cetveller, cetvelOgeleri: tumCetvelOgeleri, cetvelHarita };
   }
 
-  // ---- Madde anahtarı & etiketi ----
-  const etiket = (k) => {
-    if (k === 'giris') return 'Başlangıç';
-    const m = String(k).match(/^((?:gecici|ek|mukerrer)*)(.*)$/);
-    if (!m) return 'Madde ' + k;
+  // ---- Madde & Cetvel anahtarı & etiketi ----
+  const _CT_ETIKET_AD = { c: 'Cetvel', cetvel: 'Cetvel', liste: 'Liste', tarife: 'Tarife', tablo: 'Tablo', cizelge: 'Çizelge', ek: 'Ek' };
+  const etiket = (k, law = null) => {
+    const s = String(k || '');
+    if (law && law.idx && law.idx[s] != null && law.arts[law.idx[s]].label) return law.arts[law.idx[s]].label;
+    if (s === 'giris') return 'Başlangıç';
+    const ctExt = s.match(/^ct:(cetvel|liste|tarife|tablo|cizelge|ek):(.+)$/);
+    if (ctExt) return _CT_ETIKET_AD[ctExt[1]] + ' ' + numEtiket(ctExt[2]);
+    const ctOwn = s.match(/^(cetvel|liste|tarife|tablo|cizelge|c)(.+)$/);
+    if (ctOwn) return _CT_ETIKET_AD[ctOwn[1]] + ' ' + numEtiket(ctOwn[2]);
+    const m = s.match(/^((?:gecici|ek|mukerrer)*)(.*)$/);
+    if (!m) return 'Madde ' + s;
     const on = m[1].replace(/gecici/g, 'Geçici ').replace(/ek/g, 'Ek ').replace(/mukerrer/g, 'Mükerrer ');
-    return on + 'Madde ' + m[2].toUpperCase();
+    return on + 'Madde ' + numEtiket(m[2]);
   };
 
+  const _CT_KEY_CMD_RE = new RegExp(
+    `^\\(?([ivxlcdm]+|\\d+(?:/[^\\W\\d_]+)?)\\)?\\s*(?:sayılı|sayili|numaralı|numarali)\\s*(cetvel|liste|tarife|tablo|çizelge|cizelge)i?$` +
+    `|^(cetvel|liste|tarife|tablo|çizelge|cizelge|c)\\s*[./:\\-]?\\s*\\(?([ivxlcdm]+|\\d+(?:/[^\\W\\d_]+)?)\\)?$`
+  );
+  const _CT_TUR_KISA = { 'çizelge': 'cizelge', cizelge: 'cizelge', cetvel: 'cetvel', liste: 'liste', tarife: 'tarife', tablo: 'tablo', c: 'c' };
+
+  function cetvelAnahtarAyikla(t) {
+    const raw = String(t || '').trim();
+    const m = norm(raw).match(_CT_KEY_CMD_RE);
+    if (!m) return null;
+    const tlOrig = trLower(raw).replace(/İ/g, 'i');
+    const m2 = tlOrig.match(_CT_KEY_CMD_RE);
+    let noRaw, turRaw;
+    if (m[1]) {
+      noRaw = (m2 && m2[1] && m2[1].includes('/')) ? m2[1] : m[1];
+      turRaw = m[2];
+    } else {
+      turRaw = m[3];
+      noRaw = (m2 && m2[4] && m2[4].includes('/')) ? m2[4] : m[4];
+    }
+    const tur = _CT_TUR_KISA[norm(turRaw)] || 'cetvel';
+    const noN = normCetvelNo(noRaw);
+    return noN ? (tur + noN) : null;
+  }
+
   const anahtar = (t) => {
-    t = norm(t).replace(/\s+/g, '').replace(/geci\u0307ci/g, 'geçici');
-    if (t === 'giris' || t === 'giriş' || t === 'başlangıç' || t === 'baslangic') return 'giris';
-    const m = t.match(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer)[./:-]?(\d+(?:\/[a-zçğıöşü]+)?)$/);
-    if (m) return ({ e: 'ek', ek: 'ek', g: 'gecici', 'geçici': 'gecici', gecici: 'gecici' }[m[1]] || 'mukerrer') + m[2];
-    return /^\d+(?:\/[a-zçğıöşü]+)?$/.test(t) ? t : null;
+    const ham = String(t || '').trim();
+    if (!ham) return null;
+    const nh = norm(ham);
+    if (nh === 'giris' || nh === 'giriş' || nh === 'başlangıç' || nh === 'baslangic') return 'giris';
+    const ct = cetvelAnahtarAyikla(ham);
+    if (ct) return ct;
+    const trOrig = trLower(ham).replace(/\s+/g, '');
+    let s = norm(ham).replace(/\s+/g, '').replace(/geci\u0307ci/g, 'geçici');
+    let onek = '', pos = 0;
+    while (true) {
+      const m = s.slice(pos).match(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer)(?:[./:-]+|(?=\d|ek|geçici|gecici|mükerrer|mukerrer))/);
+      if (!m) break;
+      onek += ({ e: 'ek', ek: 'ek', g: 'gecici', 'geçici': 'gecici', gecici: 'gecici' }[m[1]] || 'mukerrer');
+      const sepM = s.slice(pos).match(/^(?:ek|e|geçici|gecici|g|mükerrer|mukerrer)[./:-]+/);
+      pos += sepM ? sepM[0].length : m[1].length;
+    }
+    const tail = (trOrig.length === s.length ? trOrig : s).slice(pos);
+    return /^\d+(?:\/[a-zçğıöşü]+)?$/.test(tail) ? onek + tail : null;
   };
+
+  function kanunAnahtarCoz(law, key) {
+    if (!law || !key) return null;
+    const s = String(key);
+    if (law.idx && law.idx[s] != null) return s;
+    const ctM = s.match(/^ct:(cetvel|liste|tarife|tablo|cizelge|ek):(.+)$/);
+    if (ctM) {
+      const [, tur, no] = ctM;
+      const harita = law.cetvelHarita || {};
+      return harita[tur + no] || harita['c' + no] || harita['cetvel' + no] || harita[no] || null;
+    }
+    const harita = law.cetvelHarita || {};
+    if (harita[s]) return harita[s];
+    const kl = trLower(s);
+    if (law.idx && law.idx[kl] != null) return kl;
+    if (harita[kl]) return harita[kl];
+    const kn = norm(s);
+    if (law.idx && law.idx[kn] != null) return kn;
+    return harita[kn] || null;
+  }
 
   // Fıkra ve bent haritası
   const FIKRA_PAR_RE = /^\s*(?:\((?:Ek|Değişik|Mülga|İptal|Yeniden)[^)]*\)\s*)*\((\d+)\)/;
@@ -896,8 +2511,12 @@
   const L_LIST = new RegExp(`(?<![\\w/.,\\-–—\\[])(${L_ITEM}${L_FNR}(?:${L_SEP}${L_ITEM}${L_FNR})*)\\s+madde${LET}*`, 'g');
   const L_ITEM_RE = new RegExp(`(?<![\\[\\^0-9/])((?:(ek|geçici|mükerrer)\\s+)?(${L_NUM}))(?:\\s*['’]?\\s*(${L_ORD}))?`, 'g');
   const L_EK_RE = new RegExp(`(?<!\\w)(ek|geçici|mükerrer)\\s+madde\\s*[:\\-–]?\\s*(${L_NUM})`, 'g');
+  const L_CT_ITEM = `\\(?[ivxlcdm0-9]+(?:/[a-zçğıöşü0-9]+)?\\)?`;
+  const L_CT_LIST = new RegExp(`(?<![\\w/.\\-\\[])(${L_CT_ITEM}${L_FNR}(?:${L_SEP}${L_CT_ITEM}${L_FNR})*)\\s+(?:sayili|numarali)\\s+(cetvel|liste|tarife|tablo|çizelge)(?:ler)?${LET}*`, 'g');
+  const L_CT_TOK_RE = /\(?([ivxlcdm]+|\d+(?:\/[a-zçğıöşü0-9]+)?)\)?/g;
   const L_TOK = new RegExp(`(?<!\\w)(?:(\\d+)\\s+sayili(?!${LET})|(anayasa|kanun(?!i(?!${LET})|î)|kararname|khk|cbk)${LET}*)`, 'g');
   const PM = { ek: 'ek', 'geçici': 'gecici', 'mükerrer': 'mukerrer' };
+  const CT_ATIF_TUR = { cetvel: 'cetvel', liste: 'liste', tarife: 'tarife', tablo: 'tablo', 'çizelge': 'cizelge', cizelge: 'cizelge' };
 
   function ctxExt(n, pos, selfNo) {
     let seg = n.slice(Math.max(0, pos - 500), pos);
@@ -943,7 +2562,7 @@
     return [state === 'ext', extNo];
   }
 
-  function paraAtiflar(p, selfNo, selfKey, hasLocal) {
+  function paraAtiflar(p, selfNo, selfKey, hasLocal, cetvelHarita = null) {
     const n = norm(p);
     if (n.length !== p.length) return [];
     const notes = [];
@@ -969,28 +2588,62 @@
         it.push([ls + a0, ls + e0, (pre ? PM[pre] : '') + num, Boolean(ordv) || num.includes('/')]);
       }
       if (it.length && it[it.length - 1][3]) {
-        cand.push([lm.index, it.map((x) => [x[0], x[1], x[2]])]);
+        cand.push([lm.index, 'm', it.map((x) => [x[0], x[1], x[2]])]);
       }
     }
     L_EK_RE.lastIndex = 0;
     let em;
     while ((em = L_EK_RE.exec(n))) {
       if (!inNote(em.index)) {
-        cand.push([em.index, [[em.index, em.index + em[0].length, PM[em[1]] + em[2]]]]);
+        cand.push([em.index, 'm', [[em.index, em.index + em[0].length, PM[em[1]] + em[2]]]]);
       }
     }
+    L_CT_LIST.lastIndex = 0;
+    let cm;
+    while ((cm = L_CT_LIST.exec(n))) {
+      if (inNote(cm.index)) continue;
+      const lst = cm[1];
+      const ls = cm.index;
+      const turK = CT_ATIF_TUR[cm[2]] || 'cetvel';
+      const ctIt = [];
+      L_CT_TOK_RE.lastIndex = 0;
+      let tm;
+      while ((tm = L_CT_TOK_RE.exec(lst))) {
+        const noN = normCetvelNo(tm[1]);
+        if (!noN) continue;
+        ctIt.push([ls + tm.index, ls + tm.index + tm[0].length, [turK, noN]]);
+      }
+      if (ctIt.length) cand.push([cm.index, 'c', ctIt]);
+    }
 
+    const harita = cetvelHarita || {};
     const out = [];
     cand.sort((a, b) => a[0] - b[0]);
-    for (const [pos, items] of cand) {
+    for (const [pos, turC, items] of cand) {
       const [ext, eno] = ctxExt(n, pos, selfNo);
-      if (ext) {
-        if (!eno) continue;
-        for (const [a, b, key] of items) out.push({ a, b, ext: true, lawNo: eno, key });
+      if (turC === 'm') {
+        if (ext) {
+          if (!eno) continue;
+          for (const [a, b, key] of items) out.push({ a, b, ext: true, lawNo: eno, key, isCetvel: false });
+        } else {
+          for (const [a, b, key] of items) {
+            if (key !== selfKey && (!hasLocal || hasLocal(key))) {
+              out.push({ a, b, ext: false, lawNo: String(selfNo || ''), key, isCetvel: false });
+            }
+          }
+        }
       } else {
-        for (const [a, b, key] of items) {
-          if (key !== selfKey && (!hasLocal || hasLocal(key))) {
-            out.push({ a, b, ext: false, lawNo: String(selfNo || ''), key });
+        if (ext) {
+          if (!eno) continue;
+          for (const [a, b, [turK, noN]] of items) {
+            out.push({ a, b, ext: true, lawNo: eno, key: `ct:${turK}:${noN}`, isCetvel: true });
+          }
+        } else {
+          for (const [a, b, [turK, noN]] of items) {
+            const ckey = harita[turK + noN] || harita['c' + noN] || harita['cetvel' + noN];
+            if (ckey && ckey !== selfKey && (!hasLocal || hasLocal(ckey))) {
+              out.push({ a, b, ext: false, lawNo: String(selfNo || ''), key: ckey, isCetvel: true });
+            }
           }
         }
       }
@@ -1005,12 +2658,12 @@
     return cleanOut;
   }
 
-  function maddeAtiflari(a, selfNo, hasLocal) {
+  function maddeAtiflari(a, selfNo, hasLocal, cetvelHarita = null) {
     const map = new Map();
     for (const p of a.paras) {
-      for (const r of paraAtiflar(p, selfNo, a.k, hasLocal)) {
+      for (const r of paraAtiflar(p, selfNo, a.k, hasLocal, cetvelHarita)) {
         const id = (r.ext ? r.lawNo : 'self') + ':' + r.key;
-        if (!map.has(id)) map.set(id, { ext: r.ext, lawNo: r.lawNo, key: r.key });
+        if (!map.has(id)) map.set(id, { ext: r.ext, lawNo: r.lawNo, key: r.key, isCetvel: Boolean(r.isCetvel) });
       }
     }
     return [...map.values()];
@@ -1066,25 +2719,24 @@
     return h;
   }
 
-  function renderPara(p, opts) {
-    const { q = '', uh = [], selfNo = '', selfKey = '', hasLocal = null, kwOn = true, fnMap = null, parasalSpans = null } = opts || {};
-    const refs = paraAtiflar(p, selfNo, selfKey, hasLocal);
-    // Tokenize paragraph into: [plain, note, fn, link, parasal]
+  function renderInline(p, opts) {
+    const {
+      q = '', uh = [], selfNo = '', selfKey = '', hasLocal = null,
+      cetvelHarita = null, law = null, kwOn = true, fnMap = null, parasalSpans = null,
+    } = opts || {};
+    const ch = cetvelHarita || (law && law.cetvelHarita) || null;
+    const refs = paraAtiflar(p, selfNo, selfKey, hasLocal, ch);
     const spans = [];
-    // Notes
     const noteRx = /\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/g;
     let m;
     while ((m = noteRx.exec(p))) spans.push({ a: m.index, b: m.index + m[0].length, t: 'note', v: m[0] });
-    // Footnotes
     const fnRx = /\[\^?(\d+)\]/g;
     while ((m = fnRx.exec(p))) spans.push({ a: m.index, b: m.index + m[0].length, t: 'fn', v: String(parseInt(m[1], 10)) });
-    // Links (only where not inside note/fn)
     for (const r of refs) {
       if (!spans.some((sp) => r.a < sp.b && r.b > sp.a)) {
         spans.push({ a: r.a, b: r.b, t: 'link', r });
       }
     }
-    // Parasal sınırlar / İPC tutarları (note/fn/link ile çakışmadığı yerde)
     if (Array.isArray(parasalSpans)) {
       for (const ps of parasalSpans) {
         if (ps && ps.b > ps.a && !spans.some((sp) => ps.a < sp.b && ps.b > sp.a)) {
@@ -1105,11 +2757,12 @@
         html += `<sup class="fn-ref${hasFn ? '' : ' fn-missing'}" data-f="${sp.v}" role="button" tabindex="0" aria-label="Dipnot ${sp.v}">${sp.v}</sup>`;
       } else if (sp.t === 'link') {
         const txt = esc(p.slice(sp.a, sp.b));
+        const ctCls = sp.r.isCetvel ? ' xref-ct' : '';
         if (sp.r.ext) {
           const ab = NO_TO_AB[sp.r.lawNo] || sp.r.lawNo;
-          html += `<a class="xref xref-ext" data-law="${esc(sp.r.lawNo)}" data-k="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(etiket(sp.r.key))}">${txt}</a>`;
+          html += `<a class="xref xref-ext${ctCls}" data-law="${esc(sp.r.lawNo)}" data-k="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(etiket(sp.r.key))}">${txt}</a>`;
         } else {
-          html += `<a class="xref" data-k="${esc(sp.r.key)}" title="${esc(etiket(sp.r.key))}">${txt}</a>`;
+          html += `<a class="xref${ctCls}" data-k="${esc(sp.r.key)}" title="${esc(etiket(sp.r.key, law))}">${txt}</a>`;
         }
       } else if (sp.t === 'parasal') {
         const inner = paint(p.slice(sp.a, sp.b), q, uh, kwOn);
@@ -1122,7 +2775,11 @@
       cur = sp.b;
     }
     if (cur < p.length) html += paint(p.slice(cur), q, uh, kwOn);
+    return html;
+  }
 
+  function renderPara(p, opts) {
+    let html = renderInline(p, opts);
     // Format leading fıkra / bent markers
     const isParFikra = /^\(\d+\)/.test(p);
     const isNokFikra = !isParFikra && /^\d{1,2}\.(?:\s|$)/.test(p);
@@ -1133,6 +2790,66 @@
 
     const cls = isBent ? 'para para-bent' : (isParFikra || isNokFikra) ? 'para para-fikra' : 'para';
     return `<p class="${cls}">${html}</p>`;
+  }
+
+  function renderTable(tbl, opts) {
+    const cellOpts = { ...opts, kwOn: false, parasalSpans: null };
+    const sutunlar = tbl.sutunlar || [];
+    const hizalar = tbl.hizalar || [];
+    const satirlar = tbl.satirlar || [];
+    const dataCount = satirlar.filter(Array.isArray).length;
+    const nk0 = sutunlar.length ? norm(sutunlar[0]) : '';
+    const firstIsKey = nk0 === 'no' || nk0 === 'sira no' || nk0 === 'sira' || nk0 === 'sıra' || nk0 === 'g.t.i.p. no' || nk0 === 'gtip';
+
+    const capHtml = tbl.alt ? `<div class="ct-caption">${renderInline(tbl.alt, cellOpts)}</div>` : '';
+    const filterHtml = dataCount >= 15
+      ? `<input type="search" class="ct-filter-in" placeholder="Tabloda süz (${dataCount})…" aria-label="Tabloda süz">`
+      : '';
+    const headBar = `<div class="ct-headbar">${capHtml}<span class="ct-count" data-total="${dataCount}">${dataCount} satır</span>${filterHtml}</div>`;
+
+    const thHtml = sutunlar.map((h, ci) => {
+      const cls = hizalar[ci] === 'R' ? ' class="ct-num"' : '';
+      return `<th${cls}>${renderInline(String(h || ''), cellOpts)}</th>`;
+    }).join('');
+
+    let secId = 0;
+    const rowsHtml = satirlar.map((sat) => {
+      if (!Array.isArray(sat)) {
+        secId++;
+        return `<tr class="ct-sec-row" data-sec="${secId}"><td colspan="${Math.max(sutunlar.length, 1)}">${renderInline(String(sat.bolum || ''), cellOpts)}</td></tr>`;
+      }
+      const tds = sutunlar.map((_, ci) => {
+        const val = ci < sat.length ? String(sat[ci] || '') : '';
+        const classes = [];
+        if (hizalar[ci] === 'R') classes.push('ct-num');
+        else if (ci === 0 && firstIsKey) classes.push('ct-key');
+        const clsAttr = classes.length ? ` class="${classes.join(' ')}"` : '';
+        return `<td${clsAttr}>${val ? renderInline(val, cellOpts) : ''}</td>`;
+      }).join('');
+      return `<tr class="ct-data-row"${secId ? ` data-sec-grp="${secId}"` : ''}>${tds}</tr>`;
+    }).join('');
+
+    return `<div class="ct-wrap">${headBar}<div class="ct-scroll"><table class="ct-table"><thead><tr>${thHtml}</tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
+  }
+
+  function renderBlocks(bloklar, opts) {
+    const { parasalSpansMap = null, fMap = null, fk = null, focusActive = false } = opts || {};
+    const cellOpts = { ...opts, kwOn: false, parasalSpans: null };
+    return (bloklar || []).map((b) => {
+      if (b.t === 'p') {
+        const pi = b._pi != null ? b._pi : -1;
+        const pSpans = (parasalSpansMap && pi >= 0) ? (parasalSpansMap[pi] || null) : null;
+        let h = renderPara(b.metin, { ...opts, parasalSpans: pSpans });
+        if (fk != null && focusActive && fMap && pi >= 0) {
+          const isHit = fMap[pi] && fMap[pi][0] === fk;
+          h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
+        }
+        return h;
+      }
+      if (b.t === 'baslik') return `<h3 class="ct-subhead">${renderInline(b.metin || '', cellOpts)}</h3>`;
+      if (b.t === 'tablo') return renderTable(b, opts);
+      return '';
+    }).join('');
   }
 
   // ---- Arama ----
@@ -1273,7 +2990,7 @@
       const bl = Object.create(null);
       const hasLocal = (k) => parsed.idx[k] != null;
       for (const a of parsed.arts) {
-        for (const r of maddeAtiflari(a, selfNo, hasLocal)) {
+        for (const r of maddeAtiflari(a, selfNo, hasLocal, parsed.cetvelHarita)) {
           if (!r.ext && r.key !== a.k) {
             if (!bl[r.key]) bl[r.key] = [];
             bl[r.key].push(a.k);
@@ -1286,11 +3003,12 @@
   }
 
   return {
-    KIS_TABLO, AB, AB_TUR, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
-    norm, trDusur, esc, toSup, trTitle,
+    PARSER_V, KIS_TABLO, AB, AB_TUR, NO_TO_AB, NO_TO_TABLO_AD, MU_SLUG,
+    norm, trLower, trUpper, trDusur, esc, toSup, trTitle,
     parseHead, head, son, prep, fnBlokBaslangici, fnParse, parse, paras,
-    etiket, anahtar, fikraHaritasi, paraAtiflar, maddeAtiflari,
+    etiket, anahtar, kanunAnahtarCoz, fikraHaritasi, paraAtiflar, maddeAtiflari,
     ilgiliKanunlar, gelenAtiflar,
-    paint, renderPara, aramaSonuc, eski, degisiklikTablosu, maxTarih,
+    paint, renderInline, renderPara, renderTable, renderBlocks,
+    aramaSonuc, eski, degisiklikTablosu, maxTarih,
   };
 });
