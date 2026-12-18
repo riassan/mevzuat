@@ -2823,6 +2823,7 @@
         const classes = [];
         if (hizalar[ci] === 'R') classes.push('ct-num');
         else if (ci === 0 && firstIsKey) classes.push('ct-key');
+        if (classes.length && val.length > 35) classes.push('ct-wrap-cell');
         const clsAttr = classes.length ? ` class="${classes.join(' ')}"` : '';
         return `<td${clsAttr}>${val ? renderInline(val, cellOpts) : ''}</td>`;
       }).join('');

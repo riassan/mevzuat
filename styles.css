@@ -1521,6 +1521,13 @@ a.xref-ct:hover { background: color-mix(in srgb, var(--ext) 20%, transparent); }
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.ct-table td.ct-wrap-cell {
+  white-space: normal;
+  text-align: left;
+  min-width: 180px;
+  max-width: 440px;
+  overflow-wrap: anywhere;
+}
 .ct-table .ct-sec-row td {
   background: var(--ac-soft);
   color: var(--ac);

@@ -1,8 +1,12 @@
-const CACHE = 'mevzuat-v6';
-const ASSETS = ['./', 'index.html', 'styles.css', 'parser.js', 'parasal.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'mevzuat-v7';
+const ASSETS = ['./', 'index.html', 'styles.css?v=17', 'parser.js?v=17', 'parasal.js?v=17', 'app.js?v=17', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => Promise.all(ASSETS.map((a) => fetch(new Request(a, { cache: 'reload' })).then((r) => (r.ok ? c.put(a, r) : null)))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -16,9 +20,9 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
-  // Network-first: çevrimiçiyken yeni sürümü hemen alır, çevrimdışıyken önbellekten açar
+  // Network-first (no-cache): çevrimiçiyken yeni sürümü hemen alır, çevrimdışıyken önbellekten açar
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();
