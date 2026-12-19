@@ -9,6 +9,7 @@
     norm, trDusur, esc, toSup, trTitle,
     parse, etiket, anahtar, kanunAnahtarCoz, fikraHaritasi,
     maddeAtiflari, ilgiliKanunlar, gelenAtiflar,
+    bolumCoz, bolumEtiketOzet, renderNoteHtml, stripNoteMarkup,
     paint, renderPara, renderBlocks, aramaSonuc, eski, degisiklikTablosu,
   } = P;
 
@@ -49,11 +50,169 @@
 
   let hl = getJSON('hl', {});
   let notes = getJSON('notes', {});
+  let links = getJSON('links', {});
   let recents = getJSON('recents', []);
   let catalog = getJSON('catalog', []);
 
   const saveHl = () => setJSON('hl', hl);
   const saveNotes = () => setJSON('notes', notes);
+  const saveLinks = () => setJSON('links', links);
+
+  function getOutgoingLinks(slug, key) {
+    return links[slug + '|' + key] || [];
+  }
+
+  function getIncomingLinks(slug, key) {
+    const out = [];
+    for (const [mk, arr] of Object.entries(links)) {
+      if (!Array.isArray(arr)) continue;
+      const bar = mk.indexOf('|');
+      if (bar < 0) continue;
+      const srcSlug = mk.slice(0, bar);
+      const srcKey = mk.slice(bar + 1);
+      for (const r of arr) {
+        if (r && r.hl === slug && r.hk === key) {
+          out.push({ id: r.id, srcSlug, srcKey, hf: r.hf || null, ac: r.ac || '', t: r.t || 0 });
+        }
+      }
+    }
+    return out;
+  }
+
+  function addManualLinks(srcSlug, srcKey, items) {
+    const mk = srcSlug + '|' + srcKey;
+    if (!Array.isArray(links[mk])) links[mk] = [];
+    let added = 0, updated = 0;
+    for (const it of items) {
+      if (!it || !it.hl || !it.hk) continue;
+      if (it.hl === srcSlug && it.hk === srcKey && !it.hf) continue;
+      const exist = links[mk].find((x) => x.hl === it.hl && x.hk === it.hk && (x.hf || null) === (it.hf || null));
+      if (exist) {
+        if (it.ac && it.ac !== exist.ac) { exist.ac = it.ac; exist.t = Date.now(); updated++; }
+      } else {
+        links[mk].push({
+          id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+          hl: it.hl,
+          hNo: it.hNo || '',
+          hTitle: it.hTitle || '',
+          hBadge: it.hBadge || '',
+          hk: it.hk,
+          hf: it.hf || null,
+          ac: it.ac || '',
+          t: Date.now(),
+        });
+        added++;
+      }
+    }
+    if (!links[mk].length) delete links[mk];
+    saveLinks();
+    return { added, updated };
+  }
+
+  function deleteManualLink(id) {
+    let removed = false;
+    for (const mk of Object.keys(links)) {
+      const arr = links[mk];
+      if (!Array.isArray(arr)) continue;
+      const next = arr.filter((x) => String(x.id) !== String(id));
+      if (next.length !== arr.length) {
+        removed = true;
+        if (next.length) links[mk] = next;
+        else delete links[mk];
+      }
+    }
+    if (removed) saveLinks();
+    return removed;
+  }
+
+  async function parseManualLinkExpr(curLawObj, rawInput, extraNote = '') {
+    const raw = String(rawInput || '').trim();
+    if (!raw) return { items: [], errors: ['Hedef madde girilmedi'] };
+    let head = raw, inlineAc = '';
+    const sepM = raw.match(/\s+(?::|—)\s+(.+)$/);
+    if (sepM) {
+      head = raw.slice(0, sepM.index).trim();
+      inlineAc = sepM[1].trim();
+    }
+    const ac = (String(extraNote || '').trim() || inlineAc);
+    if (!catalog.length) await fetchCatalog(true);
+    const docs = allDocuments();
+    const items = [];
+    const errors = [];
+
+    const segs = head.split(';').map((s) => s.trim()).filter(Boolean);
+    for (const seg of segs) {
+      let targetDoc = null;
+      let targetLaw = curLawObj;
+      let rest = seg;
+
+      // "cbk 4 12, 14" veya "khk 233 5"
+      const preM = seg.match(/^(cbk|khk)\s+(\d+)\s+(.+)$/i);
+      if (preM) {
+        targetDoc = pickDoc(preM[2], docs, preM[1].toLowerCase() === 'cbk' ? 'CB_KARARNAME' : 'KHK');
+        if (!targetDoc) { errors.push(`Bulunamadı: ${preM[1].toUpperCase()} ${preM[2]}`); continue; }
+        rest = preM[3].trim();
+      } else {
+        const spIdx = seg.search(/\s+/);
+        if (spIdx > 0) {
+          const firstTok = seg.slice(0, spIdx);
+          const afterTok = seg.slice(spIdx + 1).trim();
+          const firstNorm = trDusur(firstTok);
+          const isArtPrefix = /^(?:madde|md\.?|m\.?|ek|gecici|geçici|mukerrer|mükerrer|cetvel|tarife|liste|tablo|cizelge|çizelge)$/i.test(firstNorm);
+          if (!isArtPrefix && afterTok) {
+            const cand = resolveLawToken(firstTok, docs);
+            if (cand) {
+              targetDoc = cand;
+              rest = afterTok;
+            }
+          }
+        }
+      }
+
+      if (targetDoc && targetDoc.k !== curLawObj.f) {
+        targetLaw = await loadLaw(targetDoc.k, true);
+        if (!targetLaw) {
+          errors.push(`Belge indirilemedi: ${targetDoc.title || targetDoc.k}`);
+          continue;
+        }
+      }
+      const tMeta = targetDoc || { k: targetLaw.f, no: targetLaw.no, title: targetLaw.t, type: targetLaw.type, mulga: targetLaw.mulga };
+      const tBadge = badgeInfo(targetLaw).text;
+
+      const toks = rest.split(',').map((t) => t.trim()).filter(Boolean);
+      for (const tok0 of toks) {
+        let tok = tok0.replace(/^(?:madde|md\.?|m\.?)\s+/i, '').trim();
+        let fk = null;
+        const fm = tok.match(/^(.+?)\/(\d+)$/);
+        if (fm) { tok = fm[1].trim(); fk = parseInt(fm[2], 10); }
+
+        // Sayı aralığı desteği: 82-85 (en fazla 30 madde)
+        const rngM = tok.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+        if (rngM && !fk) {
+          const a0 = parseInt(rngM[1], 10), b0 = parseInt(rngM[2], 10);
+          if (b0 >= a0 && b0 - a0 <= 30) {
+            for (let num = a0; num <= b0; num++) {
+              const rk = kanunAnahtarCoz(targetLaw, String(num));
+              if (rk && targetLaw.idx[rk] != null) {
+                items.push({ hl: targetLaw.f, hNo: targetLaw.no, hTitle: targetLaw.t, hBadge: tBadge, hk: rk, hf: null, ac });
+              }
+            }
+            continue;
+          }
+        }
+
+        const rawK = anahtar(tok) || tok;
+        const resolved = kanunAnahtarCoz(targetLaw, rawK);
+        if (resolved && targetLaw.idx[resolved] != null) {
+          items.push({ hl: targetLaw.f, hNo: targetLaw.no, hTitle: targetLaw.t, hBadge: tBadge, hk: resolved, hf: fk, ac });
+        } else {
+          errors.push(`${tBadge} ${tok0} bulunamadı`);
+        }
+      }
+    }
+    return { items, errors };
+  }
+
   const pushRecent = (item) => {
     recents = recents.filter((r) => !(r.f === item.f && r.k === item.k));
     recents.unshift({ ...item, t: Date.now() });
@@ -710,7 +869,7 @@
   }
 
   // ---- Madde / Dış Kanun Önizleme (Peek Sheet) ----
-  async function openArticlePeek(targetLawNoOrSlug, targetKey, isSlug = false) {
+  async function openArticlePeek(targetLawNoOrSlug, targetKey, isSlug = false, targetFk = null) {
     openSheet({
       title: isSlug ? etiket(targetKey) : `${NO_TO_AB[targetLawNoOrSlug] || targetLawNoOrSlug} · ${etiket(targetKey)}`,
       subtitle: 'Yükleniyor…',
@@ -749,9 +908,24 @@
     const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
     const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
     const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, true) : '';
+    const fMap = targetFk != null ? fikraHaritasi(a.paras) : null;
     const innerBodyHtml = a.tabloBloklar
-      ? renderBlocks(a.tabloBloklar, { selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn, parasalSpansMap: pSpans })
-      : a.paras.map((p, pi) => renderPara(p, { selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null })).join('');
+      ? renderBlocks(a.tabloBloklar, {
+          selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita,
+          law, art: a, kwOn, fnMap: law.fn, parasalSpansMap: pSpans,
+          fMap, fk: targetFk, focusActive: targetFk != null,
+        })
+      : a.paras.map((p, pi) => {
+          let h = renderPara(p, {
+            selfNo: law.no, selfKey: a.k, hasLocal, cetvelHarita: law.cetvelHarita,
+            law, art: a, paraIdx: pi, kwOn, fnMap: law.fn, parasalSpans: pSpans[pi] || null,
+          });
+          if (targetFk != null && fMap) {
+            const isHit = fMap[pi] && fMap[pi][0] === targetFk;
+            h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
+          }
+          return h;
+        }).join('');
 
     const bodyHtml = `
       ${a.sec.length ? `<div class="art-crumb">${esc(a.sec.join(' › '))}</div>` : ''}
@@ -767,14 +941,18 @@
 
     const bi = badgeInfo(law);
     openSheet({
-      title: `${etiket(a.k, law)}${a.title ? ' — ' + a.title : ''}`,
+      title: `${etiket(a.k, law)}${targetFk ? '/' + targetFk : ''}${a.title ? ' — ' + a.title : ''}`,
       subtitle: `${bi.text ? bi.text + ' · ' : ''}${trTitle(law.t)}`,
       bodyHtml,
       footHtml: `
         <button class="btn" id="sh-peek-cp">${IC.copy} Kopyala</button>
         <button class="btn btn-primary" id="sh-peek-go">${a.cetvel ? 'Cetvele Git →' : 'Maddeye Git →'}</button>`,
       onMount: (body, foot) => {
-        $('#sh-peek-go', foot).onclick = () => { closeSheet(); location.hash = L(law.f, a.k); };
+        if (targetFk != null) {
+          const foc = body.querySelector('.is-focused');
+          if (foc) setTimeout(() => foc.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+        }
+        $('#sh-peek-go', foot).onclick = () => { closeSheet(); location.hash = L(law.f, a.k, '', targetFk); };
         $('#sh-peek-cp', foot).onclick = () => navigator.clipboard.writeText(`${trTitle(law.t)} ${etiket(a.k, law)}\n\n${a.paras.join('\n')}`).then(() => toast('Kopyalandı'));
         body.oninput = (e) => {
           const inp = e.target.closest('.ct-filter-in');
@@ -784,7 +962,7 @@
           const py = e.target.closest('[data-pyil]');
           if (py) {
             localStorage.setItem('parasalYil', py.dataset.pyil);
-            openArticlePeek(law.f, a.k, true);
+            openArticlePeek(law.f, a.k, true, targetFk);
             return;
           }
           const op = e.target.closest('[data-open-parasal]');
@@ -804,13 +982,249 @@
           const xr = e.target.closest('a.xref');
           if (xr) {
             e.preventDefault();
-            if (xr.dataset.law) openArticlePeek(xr.dataset.law, xr.dataset.k, false);
+            if (xr.dataset.sec) openSectionSheet(xr.dataset.law || law.f, xr.dataset.sec, !xr.dataset.law);
+            else if (xr.dataset.law) openArticlePeek(xr.dataset.law, xr.dataset.k, false);
             else openArticlePeek(law.f, xr.dataset.k, true);
             return;
           }
           const fnEl = e.target.closest('[data-f]');
           if (fnEl) openFootnoteSheet(law, fnEl.dataset.f);
         };
+      },
+    });
+  }
+
+  // ---- Bölüm / Kısım / Kitap Atıf Çekmecesi ----
+  async function openSectionSheet(targetLawNoOrSlug, secSpec, isSlug = false) {
+    openSheet({
+      title: 'Bölüm Maddeleri',
+      subtitle: 'Yükleniyor…',
+      bodyHtml: '<p style="color:var(--mut)">Bölüm kapsamı hazırlanıyor…</p>',
+    });
+    const law = isSlug ? await loadLaw(targetLawNoOrSlug, true) : await loadLawByNo(targetLawNoOrSlug, 'KANUN');
+    if (!law) {
+      openSheet({
+        title: `${targetLawNoOrSlug} sayılı Kanun`,
+        subtitle: 'Bu belge depoda bulunamadı veya indirilemedi',
+        bodyHtml: '<p style="color:var(--mut)">İnternet bağlantınızı kontrol edin veya Ayarlar’dan kataloğu güncelleyin.</p>',
+      });
+      return;
+    }
+    const dugumler = bolumCoz(law, secSpec);
+    const bi = badgeInfo(law);
+    if (!dugumler.length) {
+      openSheet({
+        title: 'Bölüm Bulunamadı',
+        subtitle: `${bi.text} · ${trTitle(law.t)}`,
+        bodyHtml: `<p style="color:var(--mut)">“${esc(bolumEtiketOzet(null, secSpec))}” bu metinde eşleştirilemedi.</p>`,
+        footHtml: '<button class="btn btn-primary" id="sh-sec-law">Belgeyi Aç</button>',
+        onMount: (_, foot) => { $('#sh-sec-law', foot).onclick = () => { closeSheet(); location.hash = L(law.f); }; },
+      });
+      return;
+    }
+
+    const ozet = bolumEtiketOzet(law, secSpec);
+    const allKeys = [];
+    for (const d of dugumler) {
+      for (const k of d.keys) if (!allKeys.includes(k)) allKeys.push(k);
+    }
+
+    openSheet({
+      title: dugumler.length === 1 ? trTitle(dugumler[0].etiket) : 'Bölüm Maddeleri',
+      subtitle: `${bi.text} · ${ozet}`,
+      bodyHtml: `
+        <div class="input-box" style="margin-bottom:10px">
+          ${IC.search}
+          <input id="sec-q" type="search" placeholder="Bölüm içindeki ${allKeys.length} maddede süz…" autocomplete="off">
+        </div>
+        <div id="sec-list"></div>`,
+      footHtml: `<button class="btn" id="sh-sec-law">${bi.text} Tüm Metin →</button>`,
+      onMount: (body, foot) => {
+        const inp = $('#sec-q', body);
+        const list = $('#sec-list', body);
+        $('#sh-sec-law', foot).onclick = () => { closeSheet(); location.hash = L(law.f); };
+
+        const draw = () => {
+          const q = trDusur(inp.value.trim());
+          let h = '';
+          let shown = 0;
+          for (const d of dugumler) {
+            const rows = [];
+            for (const k of d.keys) {
+              const a = law.arts[law.idx[k]];
+              if (!a) continue;
+              const lbl = etiket(k, law);
+              const snippet = (a.paras[0] || '').slice(0, 110);
+              if (q && !trDusur(`${lbl} ${a.title} ${snippet}`).includes(q)) continue;
+              shown++;
+              rows.push(`<div class="list-item" data-peek-k="${esc(k)}">
+                <span class="item-no">${esc(lbl.replace(/^Madde /, 'm.'))}</span>
+                <div class="item-body">
+                  <div class="item-title">${esc(a.title || snippet.slice(0, 72) || lbl)}</div>
+                  ${a.title && snippet ? `<span class="item-sub">${esc(snippet)}${a.paras[0].length > 110 ? '…' : ''}</span>` : ''}
+                </div>
+                <button class="btn btn-sm" data-go-k="${esc(k)}">Git →</button>
+              </div>`);
+            }
+            if (rows.length) {
+              h += `<div class="sec-grp-hd"><span>§ ${esc(trTitle(d.yolTxt))}${d.baslik ? ' — ' + esc(d.baslik) : ''}</span><span class="sec-grp-cnt">${rows.length} md.</span></div>`;
+              h += `<div class="card-list" style="margin-bottom:10px">${rows.join('')}</div>`;
+            }
+          }
+          list.innerHTML = shown ? h : '<p style="color:var(--mut)">Süzgece uyan madde bulunamadı.</p>';
+        };
+
+        inp.oninput = draw;
+        list.onclick = (e) => {
+          const gk = e.target.closest('[data-go-k]');
+          if (gk) { e.stopPropagation(); closeSheet(); location.hash = L(law.f, gk.dataset.goK); return; }
+          const pk = e.target.closest('[data-peek-k]');
+          if (pk) openArticlePeek(law.f, pk.dataset.peekK, true);
+        };
+        draw();
+      },
+    });
+  }
+
+  // ---- Elle Madde Bağlantısı Ekleme Modalı ----
+  function openManualLinkSheet(law, a) {
+    const bi = badgeInfo(law);
+    const docs = allDocuments();
+    const favSet = new Set(getFavs());
+    const sortedDocs = [...docs].sort((x, y) => {
+      const fx = favSet.has(x.no) || favSet.has(`cbk:${x.no}`) ? 1 : 0;
+      const fy = favSet.has(y.no) || favSet.has(`cbk:${y.no}`) ? 1 : 0;
+      if (fx !== fy) return fy - fx;
+      if (Boolean(x.offline) !== Boolean(y.offline)) return x.offline ? -1 : 1;
+      return (parseInt(x.no, 10) || 1e9) - (parseInt(y.no, 10) || 1e9);
+    });
+    const lawOptions = [`<option value="">Bu belge (${esc(bi.text)})</option>`].concat(
+      sortedDocs.filter((d) => d.k !== law.f && !d.mulga).slice(0, 120).map((d) => {
+        const db = badgeInfo(d).text;
+        const tok = d.type === 'CB_KARARNAME' ? `cbk ${d.no}` : (d.type === 'KHK' ? `khk ${d.no}` : (NO_TO_AB[d.no] || d.no));
+        return `<option value="${esc(tok)}">${esc(db)} — ${esc(trTitle(d.title).slice(0, 44))}</option>`;
+      })
+    ).join('');
+
+    const curOut = getOutgoingLinks(law.f, a.k);
+    openSheet({
+      title: 'Bağlantı Ekle',
+      subtitle: `${bi.text} · ${etiket(a.k, law)}`,
+      modal: true,
+      bodyHtml: `
+        <div class="mlink-form">
+          <label class="mlink-lbl" for="ml-expr">Hedef madde(ler)</label>
+          <input id="ml-expr" class="field" type="text" placeholder="82, 83; cmk 100, 102/2 : açıklama" autocomplete="off">
+          <div class="mlink-hint">Aynı kanun: <code>82, 83</code> veya <code>82-85</code> · Başka kanun: <code>cmk 100/2; hmk 200</code> · Açıklama için <code>: not</code></div>
+
+          <div class="mlink-picker">
+            <select id="ml-law" class="field mlink-sel" aria-label="Kanun seç">${lawOptions}</select>
+            <input id="ml-art" class="field mlink-art" type="text" placeholder="Madde (ör. 100/2)" autocomplete="off">
+            <button type="button" class="btn btn-sm" id="ml-append">+ Ekle</button>
+          </div>
+
+          <label class="mlink-lbl" for="ml-ac" style="margin-top:10px">Açıklama (isteğe bağlı)</label>
+          <input id="ml-ac" class="field" type="text" placeholder="Örn. Nitelikli hal, tutuklama şartı…" autocomplete="off">
+
+          <div id="ml-err" class="mlink-err" hidden></div>
+
+          ${curOut.length ? `
+            <div class="sec-label" style="margin-top:14px">Mevcut Bağlantılar (${curOut.length})</div>
+            <div class="mlink-existing" id="ml-cur">
+              ${curOut.map((r) => `<span class="chip chip-mlink">
+                <span>→ ${r.hl !== law.f ? `<b>${esc(r.hBadge || r.hNo)}</b> ` : ''}${esc(etiket(r.hk).replace(/^Madde /, 'm.'))}${r.hf ? '/' + r.hf : ''}${r.ac ? ' · ' + esc(r.ac.slice(0, 24)) : ''}</span>
+                <button type="button" class="mlink-x" data-del-cur="${esc(r.id)}" aria-label="Sil">×</button>
+              </span>`).join('')}
+            </div>` : ''}
+        </div>`,
+      footHtml: `
+        <button class="btn" id="ml-cancel">Vazgeç</button>
+        <button class="btn btn-primary" id="ml-save">Bağlantı Ekle</button>`,
+      onMount: (body, foot) => {
+        const exprEl = $('#ml-expr', body);
+        const lawSel = $('#ml-law', body);
+        const artEl = $('#ml-art', body);
+        const acEl = $('#ml-ac', body);
+        const errEl = $('#ml-err', body);
+        const saveBtn = $('#ml-save', foot);
+
+        $('#ml-cancel', foot).onclick = closeSheet;
+        $('#ml-append', body).onclick = () => {
+          const artVal = artEl.value.trim();
+          if (!artVal) { artEl.focus(); return; }
+          const lawTok = lawSel.value.trim();
+          const piece = lawTok ? `${lawTok} ${artVal}` : artVal;
+          const prev = exprEl.value.trim();
+          exprEl.value = prev ? `${prev}; ${piece}` : piece;
+          artEl.value = '';
+          artEl.focus();
+        };
+        artEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); $('#ml-append', body).click(); }
+        });
+
+        const curBox = $('#ml-cur', body);
+        if (curBox) {
+          curBox.onclick = (e) => {
+            const dx = e.target.closest('[data-del-cur]');
+            if (!dx) return;
+            deleteManualLink(dx.dataset.delCur);
+            dx.closest('.chip').remove();
+            toast('Bağlantı silindi');
+            if (curView === 'a' && curLaw && curLaw.f === law.f && curKey === a.k) {
+              const { q: hq, fk: hfk } = parseHash();
+              renderArticle(curLaw, curKey, hq, hfk);
+            }
+          };
+        }
+
+        const doSave = async () => {
+          let raw = exprEl.value.trim();
+          if (!raw && artEl.value.trim()) {
+            const lawTok = lawSel.value.trim();
+            raw = lawTok ? `${lawTok} ${artEl.value.trim()}` : artEl.value.trim();
+          }
+          if (!raw) {
+            errEl.textContent = 'Lütfen en az bir hedef madde girin.';
+            errEl.hidden = false;
+            exprEl.focus();
+            return;
+          }
+          saveBtn.disabled = true;
+          saveBtn.textContent = 'Kontrol ediliyor…';
+          errEl.hidden = true;
+          const { items, errors } = await parseManualLinkExpr(law, raw, acEl.value.trim());
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Bağlantı Ekle';
+          if (!items.length) {
+            errEl.textContent = errors.join(' · ') || 'Geçerli hedef madde bulunamadı.';
+            errEl.hidden = false;
+            return;
+          }
+          const { added, updated } = addManualLinks(law.f, a.k, items);
+          closeSheet();
+          const msgParts = [];
+          if (added) msgParts.push(`${added} bağlantı eklendi`);
+          if (updated) msgParts.push(`${updated} açıklama güncellendi`);
+          if (!added && !updated) msgParts.push('Bağlantı zaten mevcut');
+          if (errors.length) msgParts.push(`(${errors.length} atlandı)`);
+          toast(msgParts.join(' · '));
+          if (curView === 'a' && curLaw && curLaw.f === law.f && curKey === a.k) {
+            const { q: hq, fk: hfk } = parseHash();
+            renderArticle(curLaw, curKey, hq, hfk);
+          } else {
+            route();
+          }
+        };
+
+        saveBtn.onclick = doSave;
+        exprEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doSave(); }
+        });
+        acEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doSave(); }
+        });
+        setTimeout(() => exprEl.focus(), 40);
       },
     });
   }
@@ -1050,32 +1464,65 @@
     });
   }
 
-  // ---- Bağlantılar (Atıflar + Gelen Atıflar + İlgili Kanunlar + Son Gezilenler) ----
-  function openConnectionsSheet(law, a) {
+  // ---- Bağlantılar (Atıflar + Elle Bağlantılar + Gelen Atıflar + Geçmiş) ----
+  function openConnectionsSheet(law, a, initialTab = 'out') {
     const hasLocal = (k) => law.idx[k] != null;
-    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita);
+    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita, law);
     const extLaws = ilgiliKanunlar(a, law.no);
     const incoming = gelenAtiflar(law, law.no, a.k);
     const docs = allDocuments();
-    let tab = 'out';
+    const bySlug = new Map(docs.map((x) => [x.k, x]));
+    let tab = initialTab || 'out';
 
+    const curManOut = () => getOutgoingLinks(law.f, a.k);
+    const curManIn = () => getIncomingLinks(law.f, a.k);
+
+    const manTotal = curManOut().length + curManIn().length;
     openSheet({
       title: 'Bağlantılar',
       subtitle: `${badgeInfo(law).text} · ${etiket(a.k, law)}`,
       bodyHtml: `
         <div class="tabs" id="conn-tabs">
-          <button class="tab-btn is-on" data-tab="out">Atıflar (${outgoing.length + extLaws.length})</button>
-          <button class="tab-btn" data-tab="in">Gelen (${incoming.length})</button>
-          <button class="tab-btn" data-tab="rec">Geçmiş (${recents.length})</button>
+          <button class="tab-btn${tab === 'out' ? ' is-on' : ''}" data-tab="out">Atıflar (${outgoing.length + extLaws.length})</button>
+          <button class="tab-btn${tab === 'man' ? ' is-on' : ''}" data-tab="man" id="conn-tab-man">Elle (${manTotal})</button>
+          <button class="tab-btn${tab === 'in' ? ' is-on' : ''}" data-tab="in" id="conn-tab-in">Gelen (${incoming.length + curManIn().length})</button>
+          <button class="tab-btn${tab === 'rec' ? ' is-on' : ''}" data-tab="rec">Geçmiş (${recents.length})</button>
         </div>
         <div id="conn-pane"></div>`,
-      onMount: (body) => {
+      footHtml: `<button class="btn btn-primary" id="conn-add-link">+ Bağlantı Ekle</button>`,
+      onMount: (body, foot) => {
         const pane = $('#conn-pane', body);
+        $('#conn-add-link', foot).onclick = () => openManualLinkSheet(law, a);
+
+        const updateCounts = () => {
+          const mo = curManOut().length, mi = curManIn().length;
+          const tm = $('#conn-tab-man', body);
+          if (tm) tm.textContent = `Elle (${mo + mi})`;
+          const ti = $('#conn-tab-in', body);
+          if (ti) ti.textContent = `Gelen (${incoming.length + mi})`;
+        };
+
         const draw = () => {
+          updateCounts();
           if (tab === 'out') {
             let h = '';
-            const loc = outgoing.filter((r) => !r.ext);
-            const ext = outgoing.filter((r) => r.ext);
+            const secs = outgoing.filter((r) => r.isSec);
+            const loc = outgoing.filter((r) => !r.ext && !r.isSec);
+            const ext = outgoing.filter((r) => r.ext && !r.isSec);
+            if (secs.length) {
+              h += '<div class="sec-label">Bölüm / Kısım Atıfları</div><div class="card-list">';
+              for (const r of secs) {
+                const ab = r.ext ? (NO_TO_AB[r.lawNo] || r.lawNo) : '§';
+                const ozet = bolumEtiketOzet(r.ext ? null : law, r.key);
+                const found = r.ext ? pickDoc(r.lawNo, docs, 'KANUN') : null;
+                h += `<div class="list-item" data-open-sec="${esc(r.key)}"${r.ext ? ` data-law="${esc(r.lawNo)}"` : ''}>
+                  <span class="item-no" style="color:var(--sec)">${esc(ab)}</span>
+                  <div class="item-body"><div class="item-title">${esc(ozet)}</div><span class="item-sub">${esc(r.ext ? (found ? trTitle(found.title) : r.lawNo + ' sayılı Kanun') : 'Tıkla: bölüm maddeleri')}</span></div>
+                  <span class="item-meta">Aç ›</span>
+                </div>`;
+              }
+              h += '</div>';
+            }
             if (loc.length) {
               h += '<div class="sec-label">Bu Belgedeki İlgili Madde &amp; Cetveller</div><div class="card-list">';
               for (const r of loc) {
@@ -1101,7 +1548,7 @@
               }
               h += '</div>';
             }
-            const citedExtNos = new Set(ext.map((x) => x.lawNo));
+            const citedExtNos = new Set(outgoing.filter((r) => r.ext).map((x) => x.lawNo));
             const extraLaws = extLaws.filter((no) => !citedExtNos.has(no));
             if (extraLaws.length) {
               h += '<div class="sec-label">Anılan Kanunlar</div><div class="card-list">';
@@ -1117,20 +1564,74 @@
               h += '</div>';
             }
             pane.innerHTML = h || '<p style="color:var(--mut)">Bu maddede başka madde veya kanuna doğrudan atıf tespit edilmedi.</p>';
-          } else if (tab === 'in') {
-            if (!incoming.length) {
-              pane.innerHTML = '<p style="color:var(--mut)">Başka maddelerden bu bölüme doğrudan atıf bulunamadı.</p>';
-              return;
-            }
-            pane.innerHTML = '<div class="sec-label">Buraya Atıf Yapan Maddeler</div><div class="card-list">' +
-              incoming.map((k) => {
-                const ta = law.arts[law.idx[k]];
-                return `<div class="list-item" data-peek-self="${esc(k)}">
-                  <span class="item-no">${esc(etiket(k, law))}</span>
-                  <div class="item-body"><div class="item-title">${esc((ta && ta.title) || 'Önizle')}</div><span class="item-sub">${esc(ta && ta.sec.length ? ta.sec[ta.sec.length - 1] : '')}</span></div>
-                  <button class="btn btn-sm" data-go-self="${esc(k)}">Git →</button>
+          } else if (tab === 'man') {
+            const mo = curManOut();
+            const mi = curManIn();
+            let h = '';
+            if (mo.length) {
+              h += `<div class="sec-label">Giden Bağlantılar (${mo.length})</div><div class="card-list">`;
+              for (const r of mo) {
+                const meta = bySlug.get(r.hl);
+                const ab = r.hBadge || (meta ? badgeInfo(meta).text : (r.hNo || 'MD'));
+                const fkSuf = r.hf ? `/${r.hf}` : '';
+                h += `<div class="list-item" data-peek-link="${esc(r.hl)}" data-k="${esc(r.hk)}"${r.hf ? ` data-fk="${r.hf}"` : ''}>
+                  <span class="item-no" style="color:var(--mlink)">→ ${esc(ab)}</span>
+                  <div class="item-body">
+                    <div class="item-title">${esc(etiket(r.hk))}${esc(fkSuf)}</div>
+                    <span class="item-sub">${esc(r.ac || (meta ? trTitle(meta.title) : trTitle(r.hTitle || r.hl)))}</span>
+                  </div>
+                  <button class="btn btn-sm" data-go-link="${esc(r.hl)}" data-k="${esc(r.hk)}"${r.hf ? ` data-fk="${r.hf}"` : ''}>Git →</button>
+                  <button class="btn btn-sm btn-ghost" data-del-link="${esc(r.id)}" style="color:var(--r)" aria-label="Sil">×</button>
                 </div>`;
-              }).join('') + '</div>';
+              }
+              h += '</div>';
+            }
+            if (mi.length) {
+              h += `<div class="sec-label">Buraya Bağlananlar (${mi.length})</div><div class="card-list">`;
+              for (const r of mi) {
+                const meta = bySlug.get(r.srcSlug);
+                const ab = meta ? badgeInfo(meta).text : r.srcSlug.slice(0, 6).toUpperCase();
+                h += `<div class="list-item" data-peek-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">
+                  <span class="item-no" style="color:var(--mlink)">← ${esc(ab)}</span>
+                  <div class="item-body">
+                    <div class="item-title">${esc(etiket(r.srcKey))}</div>
+                    <span class="item-sub">${esc(r.ac || (meta ? trTitle(meta.title) : r.srcSlug))}</span>
+                  </div>
+                  <button class="btn btn-sm" data-go-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">Git →</button>
+                  <button class="btn btn-sm btn-ghost" data-del-link="${esc(r.id)}" style="color:var(--r)" aria-label="Sil">×</button>
+                </div>`;
+              }
+              h += '</div>';
+            }
+            pane.innerHTML = h || '<p style="color:var(--mut)">Bu madde için elle eklenmiş bağlantı yok. Alttaki “+ Bağlantı Ekle” tuşuyla aynı veya farklı kanun maddelerine bağlantı ekleyebilirsiniz.</p>';
+          } else if (tab === 'in') {
+            const mi = curManIn();
+            let h = '';
+            if (mi.length) {
+              h += `<div class="sec-label">Elle Bağlanan Maddeler (${mi.length})</div><div class="card-list">`;
+              for (const r of mi) {
+                const meta = bySlug.get(r.srcSlug);
+                const ab = meta ? badgeInfo(meta).text : r.srcSlug.slice(0, 6).toUpperCase();
+                h += `<div class="list-item" data-peek-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">
+                  <span class="item-no" style="color:var(--mlink)">← ${esc(ab)}</span>
+                  <div class="item-body"><div class="item-title">${esc(etiket(r.srcKey))}</div><span class="item-sub">${esc(r.ac || (meta ? trTitle(meta.title) : r.srcSlug))}</span></div>
+                  <button class="btn btn-sm" data-go-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">Git →</button>
+                </div>`;
+              }
+              h += '</div>';
+            }
+            if (incoming.length) {
+              h += '<div class="sec-label">Metin İçi Atıf Yapan Maddeler</div><div class="card-list">' +
+                incoming.map((k) => {
+                  const ta = law.arts[law.idx[k]];
+                  return `<div class="list-item" data-peek-self="${esc(k)}">
+                    <span class="item-no">${esc(etiket(k, law))}</span>
+                    <div class="item-body"><div class="item-title">${esc((ta && ta.title) || 'Önizle')}</div><span class="item-sub">${esc(ta && ta.sec.length ? ta.sec[ta.sec.length - 1] : '')}</span></div>
+                    <button class="btn btn-sm" data-go-self="${esc(k)}">Git →</button>
+                  </div>`;
+                }).join('') + '</div>';
+            }
+            pane.innerHTML = h || '<p style="color:var(--mut)">Başka maddelerden bu bölüme doğrudan atıf bulunamadı.</p>';
           } else {
             if (!recents.length) {
               pane.innerHTML = '<p style="color:var(--mut)">Henüz gezinme geçmişi yok.</p>';
@@ -1153,6 +1654,35 @@
         };
 
         pane.onclick = (e) => {
+          const dl = e.target.closest('[data-del-link]');
+          if (dl) {
+            e.stopPropagation();
+            deleteManualLink(dl.dataset.delLink);
+            toast('Bağlantı silindi');
+            draw();
+            if (curView === 'a' && curLaw && curLaw.f === law.f && curKey === a.k) {
+              const { q: hq, fk: hfk } = parseHash();
+              renderArticle(curLaw, curKey, hq, hfk);
+            }
+            return;
+          }
+          const gl = e.target.closest('[data-go-link]');
+          if (gl) {
+            e.stopPropagation();
+            closeSheet();
+            location.hash = L(gl.dataset.goLink, gl.dataset.k, '', gl.dataset.fk ? parseInt(gl.dataset.fk, 10) : null);
+            return;
+          }
+          const pl = e.target.closest('[data-peek-link]');
+          if (pl) {
+            openArticlePeek(pl.dataset.peekLink, pl.dataset.k, true, pl.dataset.fk ? parseInt(pl.dataset.fk, 10) : null);
+            return;
+          }
+          const os = e.target.closest('[data-open-sec]');
+          if (os) {
+            openSectionSheet(os.dataset.law || law.f, os.dataset.openSec, !os.dataset.law);
+            return;
+          }
           const gs = e.target.closest('[data-go-self]');
           if (gs) { e.stopPropagation(); closeSheet(); location.hash = L(law.f, gs.dataset.goSelf); return; }
           const ps = e.target.closest('[data-peek-self]');
@@ -1252,25 +1782,119 @@
     });
   }
 
-  // ---- Not Ekle / Düzenle ----
+  // ---- Zengin Not Ekle / Düzenle (Vurgu + Kalın/İtalik + Canlı Önizleme) ----
   function openNoteEditor(slug, key, quote = '', existingId = null) {
     const mapKey = slug + '|' + key;
     const arr = notes[mapKey] || [];
     const item = existingId ? arr.find((x) => x.id === existingId) : null;
     const qText = item ? item.q : quote;
+    const initText = item ? item.text : '';
+    const hasMarkup = (s) => /==|\*/.test(s || '');
+
     openSheet({
       title: item ? 'Notu Düzenle' : 'Yeni Not',
       subtitle: `${etiket(key)}${qText ? ' · seçili metne' : ' · maddeye'}`,
       modal: true,
       bodyHtml: `
         ${qText ? `<div class="note-quote" style="margin-bottom:10px">“${esc(qText.slice(0, 160))}${qText.length > 160 ? '…' : ''}”</div>` : ''}
-        <textarea id="note-ta" class="field" rows="5" placeholder="Notunuzu yazın…">${esc(item ? item.text : '')}</textarea>`,
+        <div class="note-toolbar" id="note-tb" role="toolbar" aria-label="Biçimlendirme">
+          <button type="button" class="ntb-btn" data-wrap="==|==" title="Sarı vurgu (==metin==)"><span class="ntb-swatch nhl-s"></span>Sarı</button>
+          <button type="button" class="ntb-btn" data-wrap="==r:|==" title="Kırmızı vurgu (==r:metin==)"><span class="ntb-swatch nhl-r"></span>Kırmızı</button>
+          <button type="button" class="ntb-btn" data-wrap="==g:|==" title="Yeşil vurgu (==g:metin==)"><span class="ntb-swatch nhl-g"></span>Yeşil</button>
+          <button type="button" class="ntb-btn" data-wrap="==m:|==" title="Mavi vurgu (==m:metin==)"><span class="ntb-swatch nhl-m"></span>Mavi</button>
+          <button type="button" class="ntb-btn" data-wrap="==c:|==" title="Turkuaz vurgu (==c:metin==)"><span class="ntb-swatch nhl-c"></span>Turkuaz</button>
+          <span class="ntb-sep"></span>
+          <button type="button" class="ntb-btn ntb-fmt" data-wrap="**|**" title="Kalın (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="ntb-btn ntb-fmt" data-wrap="*|*" title="İtalik (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="ntb-btn ntb-fmt" data-act="clear" title="Seçimdeki biçimi temizle">✕</button>
+          <button type="button" class="ntb-btn ntb-pv" id="note-pv-btn" title="Önizlemeyi aç/kapat">Önizle</button>
+        </div>
+        <textarea id="note-ta" class="field note-ta" rows="6" placeholder="Notunuzu yazın… (Seçili metni üstteki renklerle vurgulayabilirsiniz)">${esc(initText)}</textarea>
+        <div id="note-pv-wrap" class="note-preview-wrap"${hasMarkup(initText) ? '' : ' hidden'}>
+          <div class="note-preview-hd">Canlı Önizleme</div>
+          <div id="note-pv" class="note-preview">${renderNoteHtml(initText)}</div>
+        </div>
+        <div class="mlink-hint" style="margin-top:6px">Kısayollar: <code>Ctrl+B</code> kalın · <code>Ctrl+I</code> italik · <code>Ctrl+S</code> kaydet · Sözdizimi: <code>==sarı==</code>, <code>==r:kırmızı==</code>, <code>==g:yeşil==</code>, <code>==m:mavi==</code>, <code>==c:turkuaz==</code></div>`,
       footHtml: `
         ${item ? '<button class="btn" id="note-del" style="color:var(--r)">Sil</button>' : ''}
         <button class="btn" id="note-cancel">Vazgeç</button>
         <button class="btn btn-primary" id="note-save">Kaydet</button>`,
       onMount: (body, foot) => {
         const ta = $('#note-ta', body);
+        const pvWrap = $('#note-pv-wrap', body);
+        const pvEl = $('#note-pv', body);
+        const pvBtn = $('#note-pv-btn', body);
+        let pvForce = false;
+
+        const syncPreview = () => {
+          const val = ta.value;
+          const show = pvForce || hasMarkup(val);
+          pvWrap.hidden = !show;
+          pvBtn.classList.toggle('is-on', show);
+          if (show) pvEl.innerHTML = val.trim() ? renderNoteHtml(val) : '<span style="color:var(--mut)">Önizleme boş…</span>';
+        };
+
+        const wrapSel = (pre, suf, ph = 'metin') => {
+          const s = ta.selectionStart ?? ta.value.length;
+          const e = ta.selectionEnd ?? ta.value.length;
+          const val = ta.value;
+          const sel = val.slice(s, e);
+          if (sel && sel.startsWith(pre) && sel.endsWith(suf) && sel.length >= pre.length + suf.length) {
+            const inner = sel.slice(pre.length, sel.length - suf.length);
+            ta.value = val.slice(0, s) + inner + val.slice(e);
+            ta.setSelectionRange(s, s + inner.length);
+          } else if (s >= pre.length && val.slice(s - pre.length, s) === pre && val.slice(e, e + suf.length) === suf) {
+            ta.value = val.slice(0, s - pre.length) + sel + val.slice(e + suf.length);
+            ta.setSelectionRange(s - pre.length, e - pre.length);
+          } else {
+            const bodyTxt = sel || ph;
+            ta.value = val.slice(0, s) + pre + bodyTxt + suf + val.slice(e);
+            ta.setSelectionRange(s + pre.length, s + pre.length + bodyTxt.length);
+          }
+          ta.focus();
+          syncPreview();
+        };
+
+        $('#note-tb', body).onclick = (e) => {
+          const btn = e.target.closest('button');
+          if (!btn) return;
+          if (btn.id === 'note-pv-btn') {
+            pvForce = !pvForce;
+            if (!pvForce && hasMarkup(ta.value)) pvWrap.hidden = !pvWrap.hidden;
+            else syncPreview();
+            pvBtn.classList.toggle('is-on', !pvWrap.hidden);
+            return;
+          }
+          if (btn.dataset.act === 'clear') {
+            const s = ta.selectionStart ?? 0;
+            const en = ta.selectionEnd ?? ta.value.length;
+            if (en > s) {
+              const cleaned = stripNoteMarkup(ta.value.slice(s, en));
+              ta.value = ta.value.slice(0, s) + cleaned + ta.value.slice(en);
+              ta.setSelectionRange(s, s + cleaned.length);
+            } else {
+              ta.value = stripNoteMarkup(ta.value);
+            }
+            ta.focus();
+            syncPreview();
+            return;
+          }
+          if (btn.dataset.wrap) {
+            const [pre, suf] = btn.dataset.wrap.split('|');
+            wrapSel(pre, suf);
+          }
+        };
+
+        ta.oninput = syncPreview;
+        ta.addEventListener('keydown', (e) => {
+          if (!(e.ctrlKey || e.metaKey)) return;
+          const k = e.key.toLowerCase();
+          if (k === 'b') { e.preventDefault(); wrapSel('**', '**'); }
+          else if (k === 'i') { e.preventDefault(); wrapSel('*', '*'); }
+          else if (k === 's') { e.preventDefault(); $('#note-save', foot).click(); }
+          else if (k === 'h' && e.shiftKey) { e.preventDefault(); wrapSel('==', '=='); }
+        });
+
         $('#note-cancel', foot).onclick = closeSheet;
         if (item) {
           $('#note-del', foot).onclick = () => {
@@ -1305,6 +1929,7 @@
           toast('Not kaydedildi');
           route();
         };
+        syncPreview();
         setTimeout(() => ta.focus(), 40);
       },
     });
@@ -1320,37 +1945,56 @@
     const docs = allDocuments();
     const bySlug = new Map(docs.map((x) => [x.k, x]));
 
-    const entries = [];
-    for (const [mk, list] of Object.entries(notes)) {
-      const [slug, k] = mk.split('|');
-      for (const n of list) entries.push({ type: 'note', slug, k, ...n });
-    }
-    for (const [mk, list] of Object.entries(hl)) {
-      const [slug, k] = mk.split('|');
-      for (const [text, color] of list) entries.push({ type: 'hl', slug, k, text, color });
-    }
+    const buildEntries = () => {
+      const entries = [];
+      for (const [mk, list] of Object.entries(notes)) {
+        const [slug, k] = mk.split('|');
+        for (const n of list) entries.push({ type: 'note', slug, k, ...n });
+      }
+      for (const [mk, list] of Object.entries(hl)) {
+        const [slug, k] = mk.split('|');
+        for (const [text, color] of list) entries.push({ type: 'hl', slug, k, text, color });
+      }
+      for (const [mk, list] of Object.entries(links)) {
+        if (!Array.isArray(list)) continue;
+        const [slug, k] = mk.split('|');
+        for (const lk of list) entries.push({ type: 'link', slug, k, ...lk });
+      }
+      return entries;
+    };
 
     const colorNames = { r: 'Kırmızı', g: 'Yeşil', y: 'Sarı', m: 'Mor', t: 'Turkuaz' };
+    let entries = buildEntries();
+    const renderStat = () => `${entries.filter((x) => x.type === 'note').length} not · ${entries.filter((x) => x.type === 'hl').length} vurgu · ${entries.filter((x) => x.type === 'link').length} bağlantı`;
+
     v.innerHTML = `
       <div class="law-head-bar">
-        <span class="law-stat">${entries.filter((x) => x.type === 'note').length} not · ${entries.filter((x) => x.type === 'hl').length} vurgu</span>
+        <span class="law-stat" id="nb-stat">${renderStat()}</span>
         <button class="btn btn-sm" id="nb-md">Markdown İndir</button>
       </div>
       <div class="input-box" style="margin-bottom:12px">
         ${IC.search}
-        <input id="nb-q" type="search" placeholder="Not veya vurgularda ara…">
+        <input id="nb-q" type="search" placeholder="Not, vurgu veya bağlantılarda ara…">
       </div>
       <div id="nb-list"></div>`;
 
     const draw = () => {
+      entries = buildEntries();
+      const stEl = $('#nb-stat');
+      if (stEl) stEl.textContent = renderStat();
       const q = trDusur($('#nb-q').value.trim());
       const filtered = entries.filter((x) => {
         if (!q) return true;
         const meta = bySlug.get(x.slug);
-        return trDusur(`${x.text || ''} ${x.q || ''} ${etiket(x.k)} ${meta ? meta.title : x.slug}`).includes(q);
+        if (x.type === 'link') {
+          const tMeta = bySlug.get(x.hl);
+          return trDusur(`${etiket(x.k)} ${meta ? meta.title : x.slug} ${x.hBadge || ''} ${etiket(x.hk)} ${x.ac || ''} ${tMeta ? tMeta.title : x.hTitle || x.hl}`).includes(q);
+        }
+        const bodyTxt = x.type === 'note' ? stripNoteMarkup(x.text || '') : (x.text || '');
+        return trDusur(`${bodyTxt} ${x.q || ''} ${etiket(x.k)} ${meta ? meta.title : x.slug}`).includes(q);
       });
       if (!filtered.length) {
-        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Henüz kayıt yok</h2><p>Bir maddede metin seçip vurgulayabilir veya not ekleyebilirsiniz.</p></div>`;
+        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Henüz kayıt yok</h2><p>Bir maddede metin seçip vurgulayabilir, not veya elle bağlantı ekleyebilirsiniz.</p></div>`;
         return;
       }
       $('#nb-list').innerHTML = '<div class="card-list">' + filtered.map((x) => {
@@ -1362,9 +2006,23 @@
             <div class="item-body">
               <div class="item-title">${esc(etiket(x.k))} · ✎ Not</div>
               ${x.q ? `<div class="note-quote">“${esc(x.q.slice(0, 90))}”</div>` : ''}
-              <span class="item-sub" style="color:var(--ink)">${esc(x.text)}</span>
+              <span class="item-sub note-rendered" style="color:var(--ink)">${renderNoteHtml(x.text)}</span>
             </div>
           </a>`;
+        }
+        if (x.type === 'link') {
+          const tMeta = bySlug.get(x.hl);
+          const tAb = x.hBadge || (tMeta ? badgeInfo(tMeta).text : (x.hNo || 'MD'));
+          const fkSuf = x.hf ? `/${x.hf}` : '';
+          return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}">
+            <span class="item-no" style="color:var(--mlink)">${esc(ab)}</span>
+            <div class="item-body">
+              <div class="item-title">${esc(etiket(x.k))} → <b style="color:var(--mlink)">${esc(tAb)} ${esc(etiket(x.hk))}${esc(fkSuf)}</b></div>
+              <span class="item-sub">${esc(x.ac || (tMeta ? trTitle(tMeta.title) : trTitle(x.hTitle || x.hl)))}</span>
+            </div>
+            <button class="btn btn-sm" data-go-nb="${esc(L(x.hl, x.hk, '', x.hf || null))}">Hedefe →</button>
+            <button class="btn btn-sm btn-ghost" data-del-nb-link="${esc(x.id)}" style="color:var(--r)" aria-label="Sil">×</button>
+          </div>`;
         }
         return `<a class="list-item" href="${L(x.slug, x.k)}">
           <span class="item-no">${esc(ab)}</span>
@@ -1375,6 +2033,20 @@
         </a>`;
       }).join('') + '</div>';
     };
+
+    $('#nb-list').onclick = (e) => {
+      const del = e.target.closest('[data-del-nb-link]');
+      if (del) {
+        e.stopPropagation();
+        deleteManualLink(del.dataset.delNbLink);
+        toast('Bağlantı silindi');
+        draw();
+        return;
+      }
+      const go = e.target.closest('[data-go-nb]');
+      if (go) { location.hash = go.dataset.goNb; }
+    };
+
     $('#nb-q').oninput = draw;
     $('#nb-md').onclick = () => {
       const lines = ['# Mevzuat Çalışma Defterim', ''];
@@ -1388,7 +2060,11 @@
         lines.push(`## ${meta ? trTitle(meta.title) : slug}`, '');
         for (const x of arr) {
           if (x.type === 'note') lines.push(`- **${etiket(x.k)}** (Not)${x.q ? ` — “${x.q}”` : ''}: ${x.text}`);
-          else lines.push(`- **${etiket(x.k)}** [${colorNames[x.color] || x.color}]: ${x.text}`);
+          else if (x.type === 'link') {
+            const tMeta = bySlug.get(x.hl);
+            const tAb = x.hBadge || (tMeta ? badgeInfo(tMeta).text : (x.hNo || x.hl));
+            lines.push(`- **${etiket(x.k)}** (Bağlantı) → ${tAb} ${etiket(x.hk)}${x.hf ? '/' + x.hf : ''}${x.ac ? ` — ${x.ac}` : ''}`);
+          } else lines.push(`- **${etiket(x.k)}** [${colorNames[x.color] || x.color}]: ${x.text}`);
         }
         lines.push('');
       }
@@ -1740,8 +2416,10 @@
         el.href = L(law.f, a.k);
         const mk = law.f + '|' + a.k;
         const hasWork = (notes[mk] && notes[mk].length) || (hl[mk] && hl[mk].length);
+        const hasLinks = (links[mk] && links[mk].length);
         const metas = [];
         if (a.cetvel || a.tabloBloklar) metas.push('⊞');
+        if (hasLinks) metas.push('🔗');
         if (hasWork) metas.push('✎');
         el.innerHTML = `
           <span class="item-no">${esc(etiket(a.k, law))}</span>
@@ -1789,6 +2467,10 @@
     const mk = law.f + '|' + a.k;
     const uh = hl[mk] || [];
     const artNotes = notes[mk] || [];
+    const manOut = getOutgoingLinks(law.f, a.k);
+    const manIn = getIncomingLinks(law.f, a.k);
+    const docs = allDocuments();
+    const bySlug = new Map(docs.map((x) => [x.k, x]));
     const hasLocal = (key) => law.idx[key] != null;
     const c = cfg();
     const kwOn = c.kwOn;
@@ -1799,11 +2481,11 @@
     const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
     const parasalHtml = parasalOn ? buildParasalCard(law, a, pInfo, merged, hedefYil, false) : '';
 
-    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita);
+    const outgoing = maddeAtiflari(a, law.no, hasLocal, law.cetvelHarita, law);
     const extLaws = ilgiliKanunlar(a, law.no);
     const incoming = gelenAtiflar(law, law.no, a.k);
     const validFns = a.fns.filter((n) => law.fn[n]);
-    const totalConn = outgoing.length + incoming.length + extLaws.length;
+    const totalConn = outgoing.length + incoming.length + extLaws.length + manOut.length + manIn.length;
     const fMap = fk != null ? fikraHaritasi(a.paras) : null;
 
     const chips = [];
@@ -1828,8 +2510,20 @@
       const pLbl = fc.val != null ? `₺ ${pPrefix}${PR.tlBicim(fc.val)}${pInfo.kayitlar.length > 1 ? ` (+${pInfo.kayitlar.length - 1})` : ''}` : '₺ Parasal bilgi';
       chips.push(`<button class="chip chip-money" id="jump-parasal-btn">${esc(pLbl)}</button>`);
     }
+    for (const r of manOut.slice(0, 4)) {
+      const same = r.hl === law.f;
+      const tMeta = bySlug.get(r.hl);
+      const tAb = r.hBadge || (tMeta ? badgeInfo(tMeta).text : r.hNo);
+      const fkSuf = r.hf ? `/${r.hf}` : '';
+      chips.push(`<button class="chip chip-mlink" data-peek-link="${esc(r.hl)}" data-k="${esc(r.hk)}"${r.hf ? ` data-fk="${r.hf}"` : ''} title="${esc(r.ac || '')}"><b>🔗</b> ${same ? '' : `${esc(tAb)} `}${esc(etiket(r.hk).replace(/^Madde /, 'm.'))}${esc(fkSuf)}</button>`);
+    }
     for (const r of outgoing.slice(0, 6)) {
-      if (r.ext) {
+      if (r.isSec) {
+        const rab = r.ext ? (NO_TO_AB[r.lawNo] || r.lawNo) : '';
+        const oz = bolumEtiketOzet(r.ext ? null : law, r.key);
+        const shortOz = oz.length > 34 ? oz.slice(0, 32) + '…' : oz;
+        chips.push(`<button class="chip chip-sec" data-open-sec="${esc(r.key)}"${r.ext ? ` data-law="${esc(r.lawNo)}"` : ''} title="${esc(oz)}"><b>§${rab ? ' ' + esc(rab) : ''}</b> ${esc(shortOz)}</button>`);
+      } else if (r.ext) {
         const rab = NO_TO_AB[r.lawNo] || r.lawNo;
         chips.push(`<button class="chip chip-ext" data-peek-ext="${esc(r.lawNo)}" data-k="${esc(r.key)}"><b>${esc(rab)}</b> ${esc(etiket(r.key).replace(/^Madde /, 'm.'))}</button>`);
       } else {
@@ -1840,7 +2534,7 @@
     for (const no of extLaws.filter((n) => !citedExtNos.has(n)).slice(0, 3)) {
       chips.push(`<button class="chip chip-ext" data-open-no="${esc(no)}"><b>${esc(NO_TO_AB[no] || no)}</b> Kanun ›</button>`);
     }
-    if (incoming.length) chips.push(`<button class="chip" id="open-in-btn"><b>← ${incoming.length}</b> gelen atıf</button>`);
+    if (incoming.length + manIn.length) chips.push(`<button class="chip" id="open-in-btn"><b>← ${incoming.length + manIn.length}</b> gelen atıf</button>`);
     if (validFns.length) chips.push(`<button class="chip chip-fn" id="jump-fn-btn">${validFns.slice(0, 4).map(toSup).join(' ')} ${validFns.length} dipnot</button>`);
 
     const titleSups = a.titleFns.filter((n) => law.fn[n]).map((n) => `<sup class="fn-ref" data-f="${n}" role="button" tabindex="0">${n}</sup>`).join('');
@@ -1849,13 +2543,13 @@
     const artBodyHtml = a.tabloBloklar
       ? renderBlocks(a.tabloBloklar, {
           q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
-          cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn,
+          cetvelHarita: law.cetvelHarita, law, art: a, kwOn, fnMap: law.fn,
           parasalSpansMap: pSpans, fMap, fk, focusActive,
         })
       : a.paras.map((p, pi) => {
           let h = renderPara(p, {
             q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
-            cetvelHarita: law.cetvelHarita, law, kwOn, fnMap: law.fn,
+            cetvelHarita: law.cetvelHarita, law, art: a, paraIdx: pi, kwOn, fnMap: law.fn,
             parasalSpans: pSpans[pi] || null,
           });
           if (fk != null && focusActive && fMap) {
@@ -1871,6 +2565,45 @@
       ? `Cetvel ${(law.cetveller || []).indexOf(a.k) + 1} / ${ctTotal || 1}`
       : `${idx + 1} / ${normTotal || law.arts.length}`;
 
+    const manualLinksHtml = (manOut.length || manIn.length) ? `
+      <section class="sub-card" id="mlink-section">
+        <div class="sub-card-hd">
+          <span>Bağlantılarım (${manOut.length + manIn.length})</span>
+          <button class="btn btn-sm" id="add-link-inline">+ Bağlantı Ekle</button>
+        </div>
+        <div class="mlink-list">
+          ${manOut.map((r) => {
+            const tMeta = bySlug.get(r.hl);
+            const tAb = r.hBadge || (tMeta ? badgeInfo(tMeta).text : (r.hNo || 'MD'));
+            const fkSuf = r.hf ? `/${r.hf}` : '';
+            const same = r.hl === law.f;
+            return `<div class="mlink-item" data-peek-link="${esc(r.hl)}" data-k="${esc(r.hk)}"${r.hf ? ` data-fk="${r.hf}"` : ''}>
+              <span class="mlink-dir">→</span>
+              <div class="mlink-body">
+                <div class="mlink-title">${same ? '' : `<b>${esc(tAb)}</b> `}${esc(etiket(r.hk))}${esc(fkSuf)}</div>
+                ${r.ac ? `<div class="mlink-ac">${esc(r.ac)}</div>` : (tMeta && !same ? `<div class="mlink-ac">${esc(trTitle(tMeta.title))}</div>` : '')}
+              </div>
+              <button class="btn btn-sm" data-go-link="${esc(r.hl)}" data-k="${esc(r.hk)}"${r.hf ? ` data-fk="${r.hf}"` : ''}>Git →</button>
+              <button class="btn btn-sm btn-ghost" data-del-link="${esc(r.id)}" style="color:var(--r)" aria-label="Sil">×</button>
+            </div>`;
+          }).join('')}
+          ${manIn.map((r) => {
+            const sMeta = bySlug.get(r.srcSlug);
+            const sAb = sMeta ? badgeInfo(sMeta).text : r.srcSlug.slice(0, 6).toUpperCase();
+            const same = r.srcSlug === law.f;
+            return `<div class="mlink-item is-in" data-peek-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">
+              <span class="mlink-dir">←</span>
+              <div class="mlink-body">
+                <div class="mlink-title">${same ? '' : `<b>${esc(sAb)}</b> `}${esc(etiket(r.srcKey))}</div>
+                ${r.ac ? `<div class="mlink-ac">${esc(r.ac)}</div>` : (sMeta && !same ? `<div class="mlink-ac">${esc(trTitle(sMeta.title))}</div>` : '')}
+              </div>
+              <button class="btn btn-sm" data-go-link="${esc(r.srcSlug)}" data-k="${esc(r.srcKey)}">Git →</button>
+              <button class="btn btn-sm btn-ghost" data-del-link="${esc(r.id)}" style="color:var(--r)" aria-label="Sil">×</button>
+            </div>`;
+          }).join('')}
+        </div>
+      </section>` : '';
+
     const notesHtml = artNotes.length ? `
       <section class="sub-card">
         <div class="sub-card-hd">
@@ -1880,7 +2613,7 @@
         ${artNotes.map((n) => `
           <div class="note-item">
             ${n.q ? `<div class="note-quote">“${esc(n.q.slice(0, 140))}${n.q.length > 140 ? '…' : ''}”</div>` : ''}
-            <div class="note-text">${esc(n.text)}</div>
+            <div class="note-text note-rendered">${renderNoteHtml(n.text)}</div>
             <div class="note-actions"><button class="btn btn-sm btn-ghost" data-edit-note="${n.id}">Düzenle</button></div>
           </div>`).join('')}
       </section>` : '';
@@ -1907,6 +2640,7 @@
             <span>${counterText}${sonDegText ? ` · ${sonDegText}` : ''}</span>
             <span style="display:inline-flex;align-items:center;gap:2px;margin-left:auto">
               <button class="btn btn-sm btn-ghost" id="btn-copy-art">${IC.copy} Kopyala</button>
+              <button class="btn btn-sm btn-ghost" id="btn-add-link">${IC.link} Bağlantı</button>
               <button class="btn btn-sm btn-ghost" id="btn-add-note">${IC.note} Not</button>
             </span>
           </div>
@@ -1915,6 +2649,7 @@
         <div class="art-body${a.tabloBloklar ? ' has-table' : ''}" id="art-body">${artBodyHtml}</div>
       </article>
       ${parasalHtml}
+      ${manualLinksHtml}
       ${notesHtml}
       ${fnHtml}`;
 
@@ -1952,6 +2687,8 @@
       const txt = `${trTitle(law.t)} — ${lbl}${a.title ? ' (' + a.title + ')' : ''}\n\n${a.paras.join('\n')}`;
       navigator.clipboard.writeText(txt).then(() => toast(a.cetvel ? 'Cetvel kopyalandı' : 'Madde kopyalandı'));
     };
+    $('#btn-add-link').onclick = () => openManualLinkSheet(law, a);
+    if ($('#add-link-inline')) $('#add-link-inline').onclick = () => openManualLinkSheet(law, a);
     $('#btn-add-note').onclick = () => openNoteEditor(law.f, a.k);
     if ($('#add-note-inline')) $('#add-note-inline').onclick = () => openNoteEditor(law.f, a.k);
     if ($('#open-ct-btn')) $('#open-ct-btn').onclick = () => openTocSheet(law, a.k, 'cetvel');
@@ -1967,7 +2704,7 @@
         $('#toggle-focus').textContent = focusActive ? `Odak: ${fk}. fıkra (Tümünü göster)` : `${fk}. fıkraya odaklan`;
       };
     }
-    if ($('#open-in-btn')) $('#open-in-btn').onclick = () => openConnectionsSheet(law, a);
+    if ($('#open-in-btn')) $('#open-in-btn').onclick = () => openConnectionsSheet(law, a, 'in');
     if ($('#jump-fn-btn')) $('#jump-fn-btn').onclick = () => $('#fn-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
     if ($('#jump-parasal-btn')) $('#jump-parasal-btn').onclick = () => {
       const sec = $('#parasal-section');
@@ -1997,6 +2734,30 @@
         if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return;
       }
+      const dl = e.target.closest('[data-del-link]');
+      if (dl) {
+        e.stopPropagation();
+        deleteManualLink(dl.dataset.delLink);
+        toast('Bağlantı silindi');
+        renderArticle(law, a.k, q, fk);
+        return;
+      }
+      const gl = e.target.closest('[data-go-link]');
+      if (gl) {
+        e.stopPropagation();
+        location.hash = L(gl.dataset.goLink, gl.dataset.k, '', gl.dataset.fk ? parseInt(gl.dataset.fk, 10) : null);
+        return;
+      }
+      const pl = e.target.closest('[data-peek-link]');
+      if (pl) {
+        openArticlePeek(pl.dataset.peekLink, pl.dataset.k, true, pl.dataset.fk ? parseInt(pl.dataset.fk, 10) : null);
+        return;
+      }
+      const os = e.target.closest('[data-open-sec]');
+      if (os) {
+        openSectionSheet(os.dataset.law || law.f, os.dataset.openSec, !os.dataset.law);
+        return;
+      }
       const editBtn = e.target.closest('[data-edit-note]');
       if (editBtn) { openNoteEditor(law.f, a.k, '', parseFloat(editBtn.dataset.editNote)); return; }
       const ps = e.target.closest('[data-peek-self]');
@@ -2013,7 +2774,8 @@
       const xr = e.target.closest('a.xref');
       if (xr) {
         e.preventDefault();
-        if (xr.dataset.law) openArticlePeek(xr.dataset.law, xr.dataset.k, false);
+        if (xr.dataset.sec) openSectionSheet(xr.dataset.law || law.f, xr.dataset.sec, !xr.dataset.law);
+        else if (xr.dataset.law) openArticlePeek(xr.dataset.law, xr.dataset.k, false);
         else openArticlePeek(law.f, xr.dataset.k, true);
         return;
       }
@@ -2665,7 +3427,7 @@
     };
 
     $('#bk-export').onclick = () => {
-      const data = { v: 3, exportedAt: new Date().toISOString(), hl, notes, fav: getFavs(), parasalUser: PR ? PR.getUserData() : null };
+      const data = { v: 4, exportedAt: new Date().toISOString(), hl, notes, links, fav: getFavs(), parasalUser: PR ? PR.getUserData() : null };
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -2681,6 +3443,7 @@
         const d = JSON.parse(await f.text());
         if (d.hl) { hl = { ...hl, ...d.hl }; saveHl(); }
         if (d.notes) { notes = { ...notes, ...d.notes }; saveNotes(); }
+        if (d.links) { links = { ...links, ...d.links }; saveLinks(); }
         if (Array.isArray(d.fav)) setFavs(d.fav);
         if (PR && d.parasalUser) PR.saveUserData(d.parasalUser);
         toast('Yedek geri yüklendi ✓');
@@ -2747,7 +3510,8 @@
         if (e.key === 'ArrowLeft') { const b = $('#dk-pv'); if (b) b.click(); }
         else if (e.key === 'ArrowRight') { const b = $('#dk-nx'); if (b) b.click(); }
         else if (e.key === 't') openHistorySheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
-        else if (e.key === 'l') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
+        else if (e.key === 'l' || e.key === 'a') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
+        else if (e.key === 'L') openManualLinkSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
         else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);
         else if (e.key === 'p') {
           const next = !cfg().parasalOn;

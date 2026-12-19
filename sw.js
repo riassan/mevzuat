@@ -1,5 +1,5 @@
-const CACHE = 'mevzuat-v7';
-const ASSETS = ['./', 'index.html', 'styles.css?v=17', 'parser.js?v=17', 'parasal.js?v=17', 'app.js?v=17', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'mevzuat-v8';
+const ASSETS = ['./', 'index.html', 'styles.css?v=18', 'parser.js?v=18', 'parasal.js?v=18', 'app.js?v=18', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
