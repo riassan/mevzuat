@@ -705,7 +705,120 @@
     note: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
     copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+    install: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
   };
+
+  // ---- PWA Kurulum Yönetimi ----
+  let deferredInstallPrompt = null;
+  const isStandalone = () =>
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+    window.navigator.standalone === true;
+  const isIOS = () =>
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  async function triggerPwaInstall() {
+    if (!deferredInstallPrompt) {
+      openPwaGuideSheet();
+      return;
+    }
+    const promptEvent = deferredInstallPrompt;
+    deferredInstallPrompt = null;
+    updatePwaUi();
+    try {
+      promptEvent.prompt();
+      const choice = await promptEvent.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        toast('Mevzuat ana ekrana ekleniyor…');
+      }
+    } catch {
+      openPwaGuideSheet();
+    }
+    updatePwaUi();
+  }
+
+  function openPwaGuideSheet() {
+    openSheet({
+      title: 'Uygulama Olarak Yükle',
+      subtitle: 'Tam ekran ve çevrimdışı kullanım',
+      bodyHtml: `
+        <div class="pwa-guide-head">iPhone / iPad (Safari)</div>
+        <ol class="pwa-steps">
+          <li>Alttaki <strong>Paylaş</strong> simgesine (yukarı oklu kare) dokunun.</li>
+          <li>Listeyi aşağı kaydırıp <strong>Ana Ekrana Ekle</strong> seçeneğine dokunun.</li>
+          <li>Sağ üstteki <strong>Ekle</strong> düğmesine basın.</li>
+        </ol>
+        <div class="pwa-guide-head">Android (Chrome / Edge)</div>
+        <ol class="pwa-steps">
+          <li>Sağ üstteki <strong>⋮ Menü</strong> simgesine dokunun.</li>
+          <li><strong>Uygulamayı yükle</strong> veya <strong>Ana ekrana ekle</strong> seçeneğini seçin.</li>
+          <li>Onaylayarak ana ekrana ekleyin.</li>
+        </ol>`,
+      footHtml: `<button class="btn btn-primary" id="pwa-guide-ok" style="flex:1">Tamam</button>`,
+      onMount: (root) => {
+        const ok = $('#pwa-guide-ok', root);
+        if (ok) ok.onclick = closeSheet;
+      },
+    });
+  }
+
+  function updatePwaUi() {
+    const standalone = isStandalone();
+    const banner = $('#pwa-install-banner');
+    if (banner) {
+      let dismissed = false;
+      try { dismissed = localStorage.getItem('pwaDismissed') === '1'; } catch {}
+      const show = !standalone && !dismissed && (Boolean(deferredInstallPrompt) || isIOS());
+      banner.hidden = !show;
+      if (show) {
+        const sub = deferredInstallPrompt
+          ? 'Çevrimdışı ve tam ekran uygulama olarak kurun.'
+          : 'Safari’den Paylaş → Ana Ekrana Ekle ile ekleyin.';
+        const cta = deferredInstallPrompt ? 'Yükle' : 'Nasıl?';
+        banner.innerHTML = `
+          <div class="pwa-banner-icon">${IC.install}</div>
+          <div class="pwa-banner-body"><strong>Uygulama Olarak Yükle</strong>${sub}</div>
+          <div class="pwa-banner-actions">
+            <button class="btn btn-primary btn-sm" id="pwa-banner-go">${cta}</button>
+            <button class="icon-btn" id="pwa-banner-x" aria-label="Kapat" style="width:32px;height:32px">${IC.close}</button>
+          </div>`;
+        $('#pwa-banner-go', banner).onclick = () => (deferredInstallPrompt ? triggerPwaInstall() : openPwaGuideSheet());
+        $('#pwa-banner-x', banner).onclick = () => {
+          try { localStorage.setItem('pwaDismissed', '1'); } catch {}
+          banner.hidden = true;
+        };
+      }
+    }
+
+    const slot = $('#pwa-settings-slot');
+    if (slot) {
+      if (standalone) {
+        slot.innerHTML = `<div class="pwa-status-ok">✓ Uygulama olarak kurulu (tam ekran)</div>`;
+      } else if (deferredInstallPrompt) {
+        slot.innerHTML = `
+          <button class="btn btn-primary" id="pwa-set-install" style="width:100%">Uygulamayı Yükle</button>
+          <button class="btn btn-ghost btn-sm" id="pwa-set-guide" style="width:100%;margin-top:6px">Elle kurulum adımlarını göster</button>`;
+        $('#pwa-set-install', slot).onclick = triggerPwaInstall;
+        $('#pwa-set-guide', slot).onclick = openPwaGuideSheet;
+      } else {
+        slot.innerHTML = `<button class="btn btn-primary" id="pwa-set-guide" style="width:100%">Ana Ekrana Ekleme Rehberi</button>`;
+        $('#pwa-set-guide', slot).onclick = openPwaGuideSheet;
+      }
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    updatePwaUi();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    try { localStorage.removeItem('pwaDismissed'); } catch {}
+    toast('Mevzuat uygulama olarak yüklendi');
+    updatePwaUi();
+  });
 
   // ---- Üst Başlık Güncelleme ----
   function setHeader(text, badge = '', onTitleClick = null, badgeCls = '') {
@@ -2119,6 +2232,7 @@
 
     v.innerHTML = `
       <div class="sync-banner" id="bg-sync-banner" hidden></div>
+      <div class="pwa-banner" id="pwa-install-banner" hidden></div>
       <div class="hero-search">
         <form id="home-form" class="input-box">
           ${IC.search}
@@ -2137,6 +2251,7 @@
       <div id="home-list"></div>`;
 
     updateBgBanner();
+    updatePwaUi();
 
     const draw = () => {
       const raw = $('#fq').value.trim();
@@ -3316,6 +3431,12 @@
       </div>
 
       <div class="setting-card">
+        <h3>Uygulama Olarak Yükle (PWA)</h3>
+        <p class="setting-desc">Ana ekrana ekleyerek tarayıcı çubuğu olmadan, tam ekran ve çevrimdışı uygulama gibi kullanabilirsiniz.</p>
+        <div id="pwa-settings-slot"></div>
+      </div>
+
+      <div class="setting-card">
         <h3>Yerel Mevzuat & Yedekleme</h3>
         <p class="setting-desc">Özel .md dosyalarını içe aktarın; not ve vurgularınızı yedekleyin.</p>
         <input id="fl" type="file" accept=".md,.txt" multiple class="field" style="margin-bottom:10px">
@@ -3325,6 +3446,8 @@
           <input id="bk-file" type="file" accept=".json" hidden>
         </div>
       </div>`;
+
+    updatePwaUi();
 
     $('#theme-seg').onclick = (e) => {
       const b = e.target.closest('[data-th]');
@@ -3535,6 +3658,6 @@
         location.reload();
       }
     });
-    navigator.serviceWorker.register('sw.js').then((reg) => reg.update()).catch(() => {});
+    navigator.serviceWorker.register('sw.js', { scope: './' }).then((reg) => reg.update()).catch(() => {});
   }
 })();

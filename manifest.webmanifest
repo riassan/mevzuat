@@ -1,15 +1,46 @@
 {
+  "id": "./",
   "name": "Mevzuat — Açık Mevzuat Okuyucu",
   "short_name": "Mevzuat",
   "description": "Çevrimdışı Türkiye mevzuatı okuyucu: hızlı madde erişimi, dipnotlar, atıf önizleme ve çalışma defteri.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "dir": "ltr",
+  "lang": "tr",
   "background_color": "#0f151b",
   "theme_color": "#0f151b",
-  "lang": "tr",
+  "prefer_related_applications": false,
+  "categories": ["books", "education", "reference"],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "Çalışma Defterim",
+      "short_name": "Defter",
+      "description": "Kayıtlı vurgu, not ve madde bağlantıları",
+      "url": "./#/defter",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Parasal Sınırlar & YDO",
+      "short_name": "Parasal",
+      "description": "Güncel parasal sınırlar, İPC ve YDO hesaplayıcı",
+      "url": "./#/parasal",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Ayarlar",
+      "short_name": "Ayarlar",
+      "description": "Görünüm, çevrimdışı arşiv ve uygulama ayarları",
+      "url": "./#/ayar",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

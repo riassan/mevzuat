@@ -177,8 +177,13 @@ body {
   color: var(--ink);
   font: 15px/1.55 var(--font-ui);
   -webkit-font-smoothing: antialiased;
-  padding-top: var(--safe-t);
   min-height: 100dvh;
+}
+
+@media (display-mode: standalone) {
+  html, body {
+    overscroll-behavior-y: contain;
+  }
 }
 
 [hidden] { display: none !important; }
@@ -191,8 +196,8 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 54px;
-  padding: 0 10px;
+  height: calc(54px + var(--safe-t));
+  padding: var(--safe-t) 10px 0;
   background: var(--bg-glass);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -261,6 +266,82 @@ body {
   background: var(--ac);
   transition: width 0.2s;
 }
+
+.pwa-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--ln-s);
+  border-radius: 12px;
+  box-shadow: var(--sh);
+}
+.pwa-banner-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ac-soft);
+  color: var(--ac);
+}
+.pwa-banner-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.9;
+}
+.pwa-banner-body {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+.pwa-banner-body strong {
+  display: block;
+  color: var(--ink);
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+.pwa-banner-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pwa-status-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: rgba(98, 212, 156, 0.14);
+  color: var(--g);
+  font-size: 13px;
+  font-weight: 600;
+}
+.pwa-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ink-2);
+  line-height: 1.48;
+}
+.pwa-steps strong { color: var(--ink); }
+.pwa-guide-head {
+  font: 600 13px/1.2 var(--font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ac);
+  margin: 14px 0 8px;
+}
+.pwa-guide-head:first-child { margin-top: 2px; }
 
 .icon-btn {
   display: inline-flex;
