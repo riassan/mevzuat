@@ -709,7 +709,7 @@
   };
 
   // ---- PWA Kurulum Yönetimi ----
-  let deferredInstallPrompt = null;
+  let deferredInstallPrompt = window.__pwaPrompt || null;
   const isStandalone = () =>
     (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
     window.navigator.standalone === true;
@@ -724,6 +724,7 @@
     }
     const promptEvent = deferredInstallPrompt;
     deferredInstallPrompt = null;
+    window.__pwaPrompt = null;
     updatePwaUi();
     try {
       promptEvent.prompt();
@@ -807,14 +808,14 @@
     }
   }
 
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredInstallPrompt = e;
+  window.__onPwaPrompt = () => {
+    deferredInstallPrompt = window.__pwaPrompt || null;
     updatePwaUi();
-  });
+  };
 
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
+    window.__pwaPrompt = null;
     try { localStorage.removeItem('pwaDismissed'); } catch {}
     toast('Mevzuat uygulama olarak yüklendi');
     updatePwaUi();
@@ -3658,6 +3659,6 @@
         location.reload();
       }
     });
-    navigator.serviceWorker.register('sw.js', { scope: './' }).then((reg) => reg.update()).catch(() => {});
+    navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
   }
 })();

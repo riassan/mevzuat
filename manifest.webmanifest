@@ -1,13 +1,11 @@
 {
-  "id": "./",
+  "id": "/mevzuat/",
   "name": "Mevzuat — Açık Mevzuat Okuyucu",
   "short_name": "Mevzuat",
   "description": "Çevrimdışı Türkiye mevzuatı okuyucu: hızlı madde erişimi, dipnotlar, atıf önizleme ve çalışma defteri.",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/mevzuat/",
+  "scope": "/mevzuat/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
-  "orientation": "any",
   "dir": "ltr",
   "lang": "tr",
   "background_color": "#0f151b",
@@ -20,26 +18,42 @@
     { "src": "icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
+  "screenshots": [
+    {
+      "src": "screenshot-mobile.png",
+      "sizes": "390x844",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Mevzuat ana ekranı (mobil)"
+    },
+    {
+      "src": "screenshot-desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Mevzuat masaüstü görünümü"
+    }
+  ],
   "shortcuts": [
     {
       "name": "Çalışma Defterim",
       "short_name": "Defter",
       "description": "Kayıtlı vurgu, not ve madde bağlantıları",
-      "url": "./#/defter",
+      "url": "/mevzuat/#/defter",
       "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Parasal Sınırlar & YDO",
       "short_name": "Parasal",
       "description": "Güncel parasal sınırlar, İPC ve YDO hesaplayıcı",
-      "url": "./#/parasal",
+      "url": "/mevzuat/#/parasal",
       "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Ayarlar",
       "short_name": "Ayarlar",
       "description": "Görünüm, çevrimdışı arşiv ve uygulama ayarları",
-      "url": "./#/ayar",
+      "url": "/mevzuat/#/ayar",
       "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

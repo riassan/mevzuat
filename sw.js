@@ -1,12 +1,11 @@
-const CACHE = 'mevzuat-v9';
+const CACHE = 'mevzuat-v10';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=19',
-  'parser.js?v=19',
-  'parasal.js?v=19',
-  'app.js?v=19',
-  'manifest.webmanifest',
+  'styles.css?v=20',
+  'parser.js?v=20',
+  'parasal.js?v=20',
+  'app.js?v=20',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',
@@ -35,6 +34,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (url.origin !== location.origin || req.method !== 'GET') return;
+
+  // sw.js ve manifest.webmanifest tarayıcı/WebAPK tarafından doğrudan alınsın (bayat önbellek önlenir)
+  if (url.pathname.endsWith('/sw.js') || url.pathname.endsWith('/manifest.webmanifest')) return;
 
   if (req.mode === 'navigate') {
     // Navigate Request üzerinde cache:'no-cache' Fetch spec'te TypeError fırlatır
