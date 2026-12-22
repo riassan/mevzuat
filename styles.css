@@ -35,7 +35,7 @@
   --hl-r: rgba(239, 98, 86, 0.25);
   --hl-g: rgba(46, 179, 113, 0.24);
   --hl-y: rgba(235, 190, 40, 0.34);
-  --hl-m: rgba(155, 108, 212, 0.24);
+  --hl-m: rgba(52, 132, 226, 0.24);
   --hl-t: rgba(34, 178, 178, 0.24);
   --nhl-s: rgba(242, 196, 38, 0.38);
   --nhl-r: rgba(239, 98, 86, 0.27);
@@ -110,7 +110,7 @@
   --hl-r: rgba(255, 122, 107, 0.28);
   --hl-g: rgba(95, 212, 154, 0.26);
   --hl-y: rgba(242, 201, 76, 0.3);
-  --hl-m: rgba(196, 158, 232, 0.28);
+  --hl-m: rgba(110, 179, 255, 0.28);
   --hl-t: rgba(83, 209, 209, 0.26);
   --nhl-s: rgba(242, 201, 76, 0.32);
   --nhl-r: rgba(255, 122, 107, 0.3);
@@ -152,7 +152,7 @@
     --hl-r: rgba(255, 122, 107, 0.28);
     --hl-g: rgba(95, 212, 154, 0.26);
     --hl-y: rgba(242, 201, 76, 0.3);
-    --hl-m: rgba(196, 158, 232, 0.28);
+    --hl-m: rgba(110, 179, 255, 0.28);
     --hl-t: rgba(83, 209, 209, 0.26);
     --nhl-s: rgba(242, 201, 76, 0.32);
     --nhl-r: rgba(255, 122, 107, 0.3);
@@ -825,6 +825,10 @@ a.xref-ext:hover { background: rgba(13, 116, 107, 0.2); }
 .uy { background: var(--hl-y); border-radius: 3px; padding: 0 1px; }
 .um { background: var(--hl-m); border-radius: 3px; padding: 0 1px; }
 .ut { background: var(--hl-t); border-radius: 3px; padding: 0 1px; }
+.us { background: var(--hl-y); border-radius: 3px; padding: 0 1px; }
+.uc { background: var(--hl-t); border-radius: 3px; padding: 0 1px; }
+.ub { font-weight: 700; }
+.ui { font-style: italic; }
 
 /* ---- Madde Altı Kartlar (Notlar & Dipnotlar) ---- */
 .sub-card {
@@ -957,14 +961,17 @@ a.xref-ext:hover { background: rgba(13, 116, 107, 0.2); }
   z-index: 35;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  max-width: calc(100vw - 16px);
   padding: 7px 10px;
   background: var(--surface);
   border: 1px solid var(--ln-s);
   border-radius: 999px;
   box-shadow: var(--sh-lg);
+  overflow-x: auto;
 }
 .sel-bar button {
+  flex: none;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -977,11 +984,26 @@ a.xref-ext:hover { background: rgba(13, 116, 107, 0.2); }
   color: var(--ink);
   background: var(--surface-2);
   font-size: 14px;
-  transition: transform 0.1s;
+  transition: transform 0.1s, outline-color 0.12s;
 }
 .sel-bar button:active { transform: scale(0.9); }
+.sel-bar button.is-on {
+  outline: 2px solid var(--ac);
+  outline-offset: 1px;
+  background: var(--ac-soft);
+  color: var(--ac);
+}
+.sel-bar button.sb-fmt {
+  font: 700 13.5px/1 var(--font-ui);
+}
 .sel-bar button svg { width: 15px; height: 15px; stroke-width: 1.9; }
-.sel-bar .sep { width: 1px; height: 20px; background: var(--ln); margin: 0 2px; }
+.sel-bar .sep { flex: none; width: 1px; height: 20px; background: var(--ln); margin: 0 2px; }
+@media (max-width: 440px) {
+  .sel-bar { gap: 4px; padding: 6px 8px; }
+  .sel-bar button { width: 28px; height: 28px; font-size: 13px; }
+  .sel-bar button.sb-fmt { font-size: 12.5px; }
+  .sel-bar button svg { width: 14px; height: 14px; }
+}
 
 /* ---- Alt Çekmece / Peek Sheet (#sheet) ---- */
 .sheet-backdrop {
@@ -1884,6 +1906,7 @@ a.xref-sec:hover {
 .note-rendered {
   font: 400 14.5px/1.6 var(--font-ui);
   color: var(--ink);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1899,6 +1922,79 @@ mark.nhl {
 .nhl-g { background: var(--nhl-g); }
 .nhl-m { background: var(--nhl-m); }
 .nhl-c { background: var(--nhl-c); }
+
+/* PWA tanılama rozetleri */
+.pwa-diag {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.pwa-diag-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 500 11.5px/1.3 var(--font-ui);
+  background: var(--surface-2);
+  border: 1px solid var(--ln);
+  color: var(--mut);
+}
+.pwa-diag-item.is-ok {
+  color: var(--g);
+  border-color: color-mix(in srgb, var(--g) 32%, transparent);
+  background: color-mix(in srgb, var(--g) 10%, transparent);
+}
+.pwa-diag-item.is-warn {
+  color: var(--y);
+  border-color: color-mix(in srgb, var(--y) 32%, transparent);
+  background: color-mix(in srgb, var(--y) 10%, transparent);
+}
+
+/* Çalışma defteri aksiyon ve filtre satırları */
+.nb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.nb-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.nb-item-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+}
+
+/* Yerel belgeler listesi (Ayarlar) */
+.yerel-list {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.yerel-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--ln);
+  font: 500 13px/1.3 var(--font-ui);
+}
+.yerel-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 @media (max-width: 560px) {
   .ntb-btn { padding: 0 6px; font-size: 11.5px; }

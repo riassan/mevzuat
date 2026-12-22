@@ -51,12 +51,136 @@
   let hl = getJSON('hl', {});
   let notes = getJSON('notes', {});
   let links = getJSON('links', {});
+  let kGoc = getJSON('kGoc', {});
   let recents = getJSON('recents', []);
   let catalog = getJSON('catalog', []);
 
   const saveHl = () => setJSON('hl', hl);
   const saveNotes = () => setJSON('notes', notes);
   const saveLinks = () => setJSON('links', links);
+  const saveKGoc = () => setJSON('kGoc', kGoc);
+
+  // ---- Zengin Vurgu & Renk Eşlemesi (k betiği ile birebir uyumlu) ----
+  const HL_COLOR_NORM = { r: 'r', k: 'r', g: 'g', y: 'y', s: 'y', m: 'm', t: 't', c: 't' };
+  const HL_TO_K_COLOR = { r: 'r', g: 'g', y: 's', m: 'm', t: 'c', '': '' };
+  const HL_COLOR_NAMES = { r: 'Kırmızı', g: 'Yeşil', y: 'Sarı', m: 'Mavi', t: 'Turkuaz' };
+  const HL_LABEL_TO_CODE = { kirmizi: 'r', yesil: 'g', sari: 'y', mavi: 'm', mor: 'm', turkuaz: 't' };
+
+  function normHlColor(col) {
+    const k = String(col || '').trim().toLowerCase();
+    return HL_COLOR_NORM[k] || '';
+  }
+
+  function normHlItem(x) {
+    if (Array.isArray(x)) {
+      const m = String(x[0] || '');
+      const r = normHlColor(x[1]);
+      if (!m.trim() || !r) return null;
+      return { m, r, b: false, it: false, n: 0, t: Date.now() };
+    }
+    if (x && typeof x === 'object') {
+      const m = String(x.m != null ? x.m : (x.text || ''));
+      const r = normHlColor(x.r != null ? x.r : x.color);
+      const b = Boolean(x.b);
+      const it = Boolean(x.it);
+      const n = parseInt(x.n, 10) || 0;
+      const rawT = Number(x.t) || 0;
+      const t = rawT > 0 ? (rawT < 1e12 ? rawT * 1000 : rawT) : Date.now();
+      if (!m.trim() || (!r && !b && !it)) return null;
+      return { m, r, b, it, n, t };
+    }
+    return null;
+  }
+
+  function hlStyleLabel(item) {
+    const h = normHlItem(item);
+    if (!h) return 'Biçim';
+    const parts = [];
+    if (h.r && HL_COLOR_NAMES[h.r]) parts.push(HL_COLOR_NAMES[h.r]);
+    if (h.b) parts.push('Kalın');
+    if (h.it) parts.push('İtalik');
+    return parts.length ? parts.join(' + ') : 'Biçim';
+  }
+
+  function hlStyleClass(item) {
+    const h = normHlItem(item);
+    if (!h) return '';
+    const parts = [];
+    if (h.r) parts.push('u' + h.r);
+    if (h.b) parts.push('ub');
+    if (h.it) parts.push('ui');
+    return parts.join(' ');
+  }
+
+  function mergeHighlight(mk, rawItem) {
+    const item = normHlItem(rawItem);
+    if (!item) return 'skip';
+    const arr = Array.isArray(hl[mk]) ? hl[mk].map(normHlItem).filter(Boolean) : [];
+    const keyM = norm(item.m.trim());
+    const idx = arr.findIndex((x) => norm(x.m.trim()) === keyM && (x.n || 0) === (item.n || 0));
+    if (idx >= 0) {
+      const ex = arr[idx];
+      let changed = false;
+      if (item.r && item.r !== ex.r) { ex.r = item.r; changed = true; }
+      if (item.b && !ex.b) { ex.b = true; changed = true; }
+      if (item.it && !ex.it) { ex.it = true; changed = true; }
+      if (changed) {
+        ex.t = Math.max(ex.t || 0, item.t || 0);
+        hl[mk] = arr;
+        return 'updated';
+      }
+      hl[mk] = arr;
+      return 'skip';
+    }
+    arr.push(item);
+    hl[mk] = arr;
+    return 'added';
+  }
+
+  function mergeNote(mk, rawItem) {
+    if (!rawItem || typeof rawItem !== 'object') return 'skip';
+    const q = String(rawItem.q != null ? rawItem.q : (rawItem.m || '')).trim();
+    const text = String(rawItem.text != null ? rawItem.text : (rawItem.x || '')).trim();
+    if (!text) return 'skip';
+    const n = parseInt(rawItem.n, 10) || 0;
+    const rawT = Number(rawItem.t) || 0;
+    const t = rawT > 0 ? (rawT < 1e12 ? rawT * 1000 : rawT) : Date.now();
+    const arr = Array.isArray(notes[mk]) ? notes[mk] : [];
+    const sig = norm(q) + '\0' + norm(text);
+    const exists = arr.some((x) => x && (norm(String(x.q || '').trim()) + '\0' + norm(String(x.text || '').trim())) === sig);
+    if (exists) return 'skip';
+    const id = rawItem.id != null ? rawItem.id : (Date.now() + Math.random());
+    arr.push({ id, q, text, n, t });
+    notes[mk] = arr;
+    return 'added';
+  }
+
+  function deleteHighlightItem(slug, key, idx) {
+    const mk = slug + '|' + key;
+    if (!Array.isArray(hl[mk])) return false;
+    const next = hl[mk].filter((_, i) => i !== idx);
+    if (next.length === hl[mk].length) return false;
+    if (next.length) hl[mk] = next;
+    else delete hl[mk];
+    saveHl();
+    return true;
+  }
+
+  function deleteNoteItem(slug, key, id) {
+    const mk = slug + '|' + key;
+    if (!Array.isArray(notes[mk])) return false;
+    const next = notes[mk].filter((x) => String(x.id) !== String(id));
+    if (next.length === notes[mk].length) return false;
+    if (next.length) notes[mk] = next;
+    else delete notes[mk];
+    saveNotes();
+    return true;
+  }
+
+  function hfToFikraNum(hf) {
+    const m = String(hf || '').match(/^(\d+)/);
+    return m ? parseInt(m[1], 10) : null;
+  }
 
   function getOutgoingLinks(slug, key) {
     return links[slug + '|' + key] || [];
@@ -85,10 +209,13 @@
     let added = 0, updated = 0;
     for (const it of items) {
       if (!it || !it.hl || !it.hk) continue;
-      if (it.hl === srcSlug && it.hk === srcKey && !it.hf) continue;
-      const exist = links[mk].find((x) => x.hl === it.hl && x.hk === it.hk && (x.hf || null) === (it.hf || null));
+      const normHf = it.hf != null && String(it.hf).trim() ? String(it.hf).trim() : null;
+      if (it.hl === srcSlug && it.hk === srcKey && !normHf) continue;
+      const exist = links[mk].find((x) => x.hl === it.hl && x.hk === it.hk && ((x.hf != null && String(x.hf).trim()) ? String(x.hf).trim() : null) === normHf);
+      const rawT = Number(it.t) || 0;
+      const ts = rawT > 0 ? (rawT < 1e12 ? rawT * 1000 : rawT) : Date.now();
       if (exist) {
-        if (it.ac && it.ac !== exist.ac) { exist.ac = it.ac; exist.t = Date.now(); updated++; }
+        if (it.ac && it.ac !== exist.ac) { exist.ac = it.ac; exist.t = ts; updated++; }
       } else {
         links[mk].push({
           id: `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
@@ -97,9 +224,9 @@
           hTitle: it.hTitle || '',
           hBadge: it.hBadge || '',
           hk: it.hk,
-          hf: it.hf || null,
+          hf: normHf,
           ac: it.ac || '',
-          t: Date.now(),
+          t: ts,
         });
         added++;
       }
@@ -123,6 +250,579 @@
     }
     if (removed) saveLinks();
     return removed;
+  }
+
+  // ---- k ↔ Site Çift Yönlü İçe/Dışa Aktarım Motoru ----
+  function resolveKLawId(lid, docs) {
+    const raw = String(lid || '').trim();
+    if (!raw) return null;
+    const cbkM = raw.match(/^cbk:(\d+)(?::(.+))?$/i);
+    if (cbkM) return pickDoc(cbkM[1], docs, 'CB_KARARNAME');
+    const khkM = raw.match(/^khk:(\d+)(?::(.+))?$/i);
+    if (khkM) return pickDoc(khkM[1], docs, 'KHK');
+    const mulgaM = raw.match(/^mulga:(\d+)(?::(.+))?$/i);
+    if (mulgaM) return pickDoc(mulgaM[1], docs, 'MULGA');
+    const yerelM = raw.match(/^y:(.+)$/i);
+    if (yerelM) {
+      const slug = 'yerel-' + yerelM[1];
+      return docs.find((x) => x.k === slug) || { k: slug, no: '', title: yerelM[1], type: 'KANUN', mulga: false };
+    }
+    const secM = raw.match(/^(\d+):(.+)$/);
+    if (secM) {
+      const no = secM[1];
+      const tail = trDusur(secM[2]);
+      const match = docs.find((x) => String(x.no) === no && trDusur(x.k).includes(tail));
+      return match || pickDoc(no, docs, 'KANUN') || pickDoc(no, docs, null);
+    }
+    if (/^\d+$/.test(raw)) {
+      return pickDoc(raw, docs, 'KANUN') || pickDoc(raw, docs, 'MULGA') || pickDoc(raw, docs, null);
+    }
+    return resolveLawToken(raw, docs);
+  }
+
+  function toKLawId(slug, bySlug, docs) {
+    const s = String(slug || '');
+    if (s.startsWith('yerel-')) return 'y:' + s.slice(6);
+    const doc = bySlug.get(s);
+    if (doc) {
+      const no = String(doc.no || '');
+      if (doc.type === 'CB_KARARNAME' && no) return 'cbk:' + no;
+      if (doc.type === 'KHK' && no) return 'khk:' + no;
+      if ((doc.mulga || doc.type === 'MULGA') && no) {
+        const hasActive = docs.some((x) => String(x.no) === no && x.type === 'KANUN' && !x.mulga);
+        return hasActive ? 'mulga:' + no : no;
+      }
+      if (no) return no;
+    }
+    const m = s.match(/^(\d+)-/);
+    return m ? m[1] : s;
+  }
+
+  function resolveLawByTitle(rawTitle, docs) {
+    const clean = String(rawTitle || '').trim();
+    if (!clean) return null;
+    const qd = trDusur(clean);
+    const exactAll = docs.filter((x) => trDusur(x.title) === qd);
+    if (exactAll.length) {
+      return exactAll.find((x) => x.type === 'KANUN' && !x.mulga) || exactAll.find((x) => !x.mulga) || exactAll[0];
+    }
+    for (const [no, ad] of Object.entries(NO_TO_TABLO_AD)) {
+      if (trDusur(ad) === qd) {
+        const found = pickDoc(no, docs, 'KANUN') || pickDoc(no, docs, null);
+        if (found) return found;
+      }
+    }
+    const qn = norm(clean);
+    const abNo = AB[qn] || AB[qd];
+    if (abNo) {
+      const found = pickDoc(abNo, docs, AB_TUR[qn] || AB_TUR[qd] || 'KANUN');
+      if (found) return found;
+    }
+    const leadNum = clean.match(/^(\d{2,5})\b/);
+    if (leadNum) {
+      const found = pickDoc(leadNum[1], docs, 'KANUN') || pickDoc(leadNum[1], docs, null);
+      if (found) return found;
+    }
+    const startsActive = docs.filter((x) => !x.mulga && trDusur(x.title).startsWith(qd));
+    if (startsActive.length === 1) return startsActive[0];
+    const startsAll = docs.filter((x) => trDusur(x.title).startsWith(qd));
+    if (startsAll.length === 1) return startsAll[0];
+    const incActive = docs.filter((x) => !x.mulga && trDusur(x.title).includes(qd));
+    if (incActive.length === 1) return incActive[0];
+    const incAll = docs.filter((x) => trDusur(x.title).includes(qd));
+    if (incAll.length === 1) return incAll[0];
+    return null;
+  }
+
+  function parseMdArtKey(headingLeft) {
+    let s = String(headingLeft || '').trim();
+    if (!s) return '';
+    const ns = norm(s);
+    if (ns === 'giris' || ns === 'giriş') return 'giris';
+    s = s.replace(/^madde\s+/i, '').trim();
+    const k = anahtar(s);
+    if (k) return k;
+    return trDusur(s).replace(/\s+/g, '');
+  }
+
+  function isDefterMarkdown(text) {
+    const t = String(text || '').replace(/^\uFEFF/, '');
+    if (/^#\s+(?:Mevzuat\s+)?Çalışma\s+defterim\b/im.test(t.slice(0, 200))) return true;
+    if (/^- (?:▌ \[|✎ |🔗 )/m.test(t)) return true;
+    if (/^- \*\*(?:Madde|Ek Madde|Geçici Madde|Mükerrer Madde|Cetvel|Liste|Tarife|Tablo|Çizelge|Giriş)[^*]*\*\* (?:\(Not\)|\(Bağlantı\)|\[)/m.test(t)) return true;
+    return false;
+  }
+
+  function _formatImportToast(stats) {
+    const parts = [];
+    if (stats.hlAdd) parts.push(`${stats.hlAdd} vurgu`);
+    if (stats.hlUpd) parts.push(`${stats.hlUpd} vurgu güncellendi`);
+    if (stats.noteAdd) parts.push(`${stats.noteAdd} not`);
+    if (stats.linkAdd) parts.push(`${stats.linkAdd} bağlantı`);
+    if (stats.linkUpd) parts.push(`${stats.linkUpd} bağlantı güncellendi`);
+    let msg = parts.length ? `İçe aktarıldı: ${parts.join(', ')} ✓` : 'Tüm kayıtlar zaten mevcuttu ✓';
+    if (stats.skippedLaws) msg += ` (${stats.skippedLaws} kanun eşleşmedi)`;
+    return msg;
+  }
+
+  async function _ensureDocsForSync() {
+    if (!catalog.length) await fetchCatalog(true);
+    await refreshMeta();
+    return allDocuments();
+  }
+
+  async function importKDefter(d) {
+    const docs = await _ensureDocsForSync();
+    const stats = { hlAdd: 0, hlUpd: 0, noteAdd: 0, linkAdd: 0, linkUpd: 0, skippedLaws: 0 };
+    const skippedSet = new Set();
+    let hlDirty = false, noteDirty = false, linkDirty = false, gocDirty = false;
+
+    for (const [lid, arts] of Object.entries(d.k || {})) {
+      if (!arts || typeof arts !== 'object') continue;
+      const srcDoc = resolveKLawId(lid, docs);
+      if (!srcDoc) { skippedSet.add(lid); continue; }
+      const srcSlug = srcDoc.k;
+      for (const [artKey, rec] of Object.entries(arts)) {
+        if (!rec || typeof rec !== 'object') continue;
+        const mk = srcSlug + '|' + artKey;
+        if (Array.isArray(rec.v)) {
+          for (const vItem of rec.v) {
+            const st = mergeHighlight(mk, vItem);
+            if (st === 'added') { stats.hlAdd++; hlDirty = true; }
+            else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+          }
+        }
+        if (Array.isArray(rec.n)) {
+          for (const nItem of rec.n) {
+            const st = mergeNote(mk, nItem);
+            if (st === 'added') { stats.noteAdd++; noteDirty = true; }
+          }
+        }
+        if (Array.isArray(rec.b)) {
+          const linkItems = [];
+          for (const bItem of rec.b) {
+            if (!bItem || !bItem.hl || !bItem.hk) continue;
+            const tDoc = resolveKLawId(bItem.hl, docs);
+            if (!tDoc) continue;
+            const tBadge = badgeInfo(tDoc).text;
+            linkItems.push({
+              hl: tDoc.k,
+              hNo: tDoc.no || String(bItem.hl),
+              hTitle: tDoc.title || '',
+              hBadge: tBadge,
+              hk: String(bItem.hk),
+              hf: bItem.hf != null && String(bItem.hf).trim() ? String(bItem.hf).trim() : null,
+              ac: bItem.ac || '',
+              t: bItem.t || 0,
+            });
+          }
+          if (linkItems.length) {
+            const { added, updated } = addManualLinks(srcSlug, artKey, linkItems);
+            stats.linkAdd += added;
+            stats.linkUpd += updated;
+            if (added || updated) linkDirty = true;
+          }
+        }
+      }
+    }
+    if (d.goc && typeof d.goc === 'object') {
+      kGoc = { ...kGoc, ...d.goc };
+      saveKGoc();
+      gocDirty = true;
+    }
+    if (hlDirty) saveHl();
+    if (noteDirty) saveNotes();
+    if (linkDirty) saveLinks();
+    void gocDirty;
+    stats.skippedLaws = skippedSet.size;
+    return stats;
+  }
+
+  function importSiteBackup(d) {
+    const stats = { hlAdd: 0, hlUpd: 0, noteAdd: 0, linkAdd: 0, linkUpd: 0, skippedLaws: 0 };
+    let hlDirty = false, noteDirty = false, linkDirty = false;
+    if (d.hl && typeof d.hl === 'object') {
+      for (const [mk, arr] of Object.entries(d.hl)) {
+        if (!Array.isArray(arr)) continue;
+        for (const item of arr) {
+          const st = mergeHighlight(mk, item);
+          if (st === 'added') { stats.hlAdd++; hlDirty = true; }
+          else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+        }
+      }
+    }
+    if (d.notes && typeof d.notes === 'object') {
+      for (const [mk, arr] of Object.entries(d.notes)) {
+        if (!Array.isArray(arr)) continue;
+        for (const item of arr) {
+          const st = mergeNote(mk, item);
+          if (st === 'added') { stats.noteAdd++; noteDirty = true; }
+        }
+      }
+    }
+    if (d.links && typeof d.links === 'object') {
+      for (const [mk, arr] of Object.entries(d.links)) {
+        if (!Array.isArray(arr)) continue;
+        const bar = mk.indexOf('|');
+        if (bar < 0) continue;
+        const { added, updated } = addManualLinks(mk.slice(0, bar), mk.slice(bar + 1), arr);
+        stats.linkAdd += added;
+        stats.linkUpd += updated;
+        if (added || updated) linkDirty = true;
+      }
+    }
+    if (d.kGoc && typeof d.kGoc === 'object') {
+      kGoc = { ...kGoc, ...d.kGoc };
+      saveKGoc();
+    }
+    if (Array.isArray(d.fav)) setFavs([...getFavs(), ...d.fav]);
+    if (PR && d.parasalUser) PR.saveUserData(d.parasalUser);
+    if (hlDirty) saveHl();
+    if (noteDirty) saveNotes();
+    if (linkDirty) saveLinks();
+    return stats;
+  }
+
+  function _parseMdLinkTarget(targetStr, docs) {
+    const raw = String(targetStr || '').trim();
+    if (!raw) return null;
+    const m = raw.match(/^(cbk\s+\d+|khk\s+\d+|\S+)\s+(.+)$/i);
+    if (!m) return null;
+    const lawTok = m[1].trim();
+    const rest = m[2].trim();
+    let tDoc = null;
+    const cbkM = lawTok.match(/^cbk\s+(\d+)$/i);
+    const khkM = lawTok.match(/^khk\s+(\d+)$/i);
+    if (cbkM) tDoc = pickDoc(cbkM[1], docs, 'CB_KARARNAME');
+    else if (khkM) tDoc = pickDoc(khkM[1], docs, 'KHK');
+    else tDoc = resolveLawToken(lawTok, docs);
+    if (!tDoc) return null;
+    let artPart = rest;
+    let hf = null;
+    const fm = rest.match(/^(.+?)\/(\d+(?:-\d+)?(?:-[a-zçğıöşü])?)$/i);
+    if (fm) {
+      artPart = fm[1].trim();
+      hf = fm[2].toLowerCase();
+    }
+    const hk = parseMdArtKey(artPart);
+    if (!hk) return null;
+    return {
+      hl: tDoc.k,
+      hNo: tDoc.no || '',
+      hTitle: tDoc.title || '',
+      hBadge: badgeInfo(tDoc).text,
+      hk,
+      hf,
+    };
+  }
+
+  function _parseMdHlLabel(label) {
+    let r = '', b = false, it = false;
+    for (const part of String(label || '').split('+')) {
+      const p = trDusur(part.trim());
+      if (!p) continue;
+      if (HL_LABEL_TO_CODE[p]) r = HL_LABEL_TO_CODE[p];
+      else if (p === 'kalin' || p === 'bold') b = true;
+      else if (p === 'italik' || p === 'italic') it = true;
+    }
+    if (!r && !b && !it) return null;
+    return { r, b, it };
+  }
+
+  async function importDefterMarkdown(text) {
+    const docs = await _ensureDocsForSync();
+    const stats = { hlAdd: 0, hlUpd: 0, noteAdd: 0, linkAdd: 0, linkUpd: 0, skippedLaws: 0 };
+    const skippedSet = new Set();
+    let hlDirty = false, noteDirty = false, linkDirty = false;
+    let curDoc = null;
+    let curKey = null;
+    let curNote = null;
+
+    const flushNote = () => {
+      if (!curNote) return;
+      const bodyTxt = curNote.lines.join('\n').trim();
+      if (bodyTxt) {
+        const st = mergeNote(curNote.slug + '|' + curNote.key, { q: curNote.q, text: bodyTxt, n: 0, t: Date.now() });
+        if (st === 'added') { stats.noteAdd++; noteDirty = true; }
+      }
+      curNote = null;
+    };
+
+    const lines = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    for (const line of lines) {
+      if (curNote) {
+        if (line.startsWith('  ')) {
+          curNote.lines.push(line.slice(2));
+          continue;
+        }
+        flushNote();
+      }
+      if (!line.trim()) continue;
+      if (line.startsWith('# ')) continue;
+      if (line.startsWith('## ')) {
+        const title = line.slice(3).trim();
+        curDoc = resolveLawByTitle(title, docs);
+        if (!curDoc) skippedSet.add(title);
+        curKey = null;
+        continue;
+      }
+      if (line.startsWith('### ')) {
+        const left = line.slice(4).split(/\s+[–—-]\s+/)[0].trim();
+        curKey = parseMdArtKey(left);
+        continue;
+      }
+      if (!curDoc) continue;
+
+      // k formatı: vurgu
+      const kv = line.match(/^- ▌ \[([^\]]+)\]\s*(.*)$/);
+      if (kv && curKey) {
+        const style = _parseMdHlLabel(kv[1]);
+        const mTxt = kv[2].trim();
+        if (style && mTxt) {
+          const st = mergeHighlight(curDoc.k + '|' + curKey, { m: mTxt, r: style.r, b: style.b, it: style.it, n: 0, t: Date.now() });
+          if (st === 'added') { stats.hlAdd++; hlDirty = true; }
+          else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+        }
+        continue;
+      }
+
+      // k formatı: not (çok satırlı devam satırları 2 boşluk girintili)
+      if (line.startsWith('- ✎ ') && curKey) {
+        const rest = line.slice(4);
+        const qm = rest.match(/^“([\s\S]*?)”\s*→\s*(.*)$/);
+        curNote = qm
+          ? { slug: curDoc.k, key: curKey, q: qm[1], lines: [qm[2]] }
+          : { slug: curDoc.k, key: curKey, q: '', lines: [rest] };
+        continue;
+      }
+
+      // k formatı: elle bağlantı
+      const kl = line.match(/^- 🔗\s+(.+)$/);
+      if (kl && curKey) {
+        const parts = kl[1].trim().split(/\s+[—–]\s+/);
+        const left = parts[0].trim();
+        const ac = parts.slice(1).join(' — ').trim();
+        const target = _parseMdLinkTarget(left, docs);
+        if (target) {
+          const { added, updated } = addManualLinks(curDoc.k, curKey, [{ ...target, ac, t: Date.now() }]);
+          stats.linkAdd += added;
+          stats.linkUpd += updated;
+          if (added || updated) linkDirty = true;
+        }
+        continue;
+      }
+
+      // Eski site Markdown formatı: - **Madde X** (Not) / (Bağlantı) / [Renk]: ...
+      const sn = line.match(/^- \*\*(.+?)\*\* \(Not\)(?: — “(.*?)”)?: (.*)$/);
+      if (sn) {
+        const artKey = parseMdArtKey(sn[1]);
+        if (artKey) curNote = { slug: curDoc.k, key: artKey, q: sn[2] || '', lines: [sn[3]] };
+        continue;
+      }
+      const sl = line.match(/^- \*\*(.+?)\*\* \(Bağlantı\) → (\S+(?: \d+)?)\s+(.+?)(?:\s+[—–]\s+(.*))?$/);
+      if (sl) {
+        const artKey = parseMdArtKey(sl[1]);
+        const target = _parseMdLinkTarget(`${sl[2]} ${sl[3]}`, docs);
+        if (artKey && target) {
+          const { added, updated } = addManualLinks(curDoc.k, artKey, [{ ...target, ac: (sl[4] || '').trim(), t: Date.now() }]);
+          stats.linkAdd += added;
+          stats.linkUpd += updated;
+          if (added || updated) linkDirty = true;
+        }
+        continue;
+      }
+      const sh = line.match(/^- \*\*(.+?)\*\* \[([^\]]+)\]: (.*)$/);
+      if (sh) {
+        const artKey = parseMdArtKey(sh[1]);
+        const style = _parseMdHlLabel(sh[2]);
+        const mTxt = sh[3].trim();
+        if (artKey && style && mTxt) {
+          const st = mergeHighlight(curDoc.k + '|' + artKey, { m: mTxt, r: style.r, b: style.b, it: style.it, n: 0, t: Date.now() });
+          if (st === 'added') { stats.hlAdd++; hlDirty = true; }
+          else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+        }
+      }
+    }
+    flushNote();
+    if (hlDirty) saveHl();
+    if (noteDirty) saveNotes();
+    if (linkDirty) saveLinks();
+    stats.skippedLaws = skippedSet.size;
+    return stats;
+  }
+
+  async function importBackupFile(file) {
+    if (!file) return null;
+    const text = await file.text();
+    const trimmed = text.replace(/^\uFEFF/, '').trim();
+    const isMdName = /\.md$/i.test(file.name || '');
+    if (isMdName || (!trimmed.startsWith('{') && isDefterMarkdown(text))) {
+      if (!isDefterMarkdown(text)) {
+        toast('Bu Markdown dosyası bir çalışma defteri yedeği gibi görünmüyor');
+        return null;
+      }
+      const stats = await importDefterMarkdown(text);
+      toast(_formatImportToast(stats));
+      return stats;
+    }
+    let d;
+    try {
+      d = JSON.parse(trimmed);
+    } catch {
+      toast('Geçersiz yedek dosyası (JSON/MD okunamadı)');
+      return null;
+    }
+    if (d && typeof d.k === 'object' && !Array.isArray(d.k)) {
+      const stats = await importKDefter(d);
+      toast(_formatImportToast(stats));
+      return stats;
+    }
+    if (d && (d.hl || d.notes || d.links || Array.isArray(d.fav) || d.parasalUser)) {
+      const stats = importSiteBackup(d);
+      toast(_formatImportToast(stats));
+      return stats;
+    }
+    toast('Tanınmayan yedek formatı — veri aktarılmadı');
+    return null;
+  }
+
+  function _downloadFile(content, filename, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  function buildKDefterExport() {
+    const docs = allDocuments();
+    const bySlug = new Map(docs.map((x) => [x.k, x]));
+    let sayac = 0;
+    const kOut = {};
+    const ensureSlot = (lid, artKey) => {
+      if (!kOut[lid]) kOut[lid] = {};
+      if (!kOut[lid][artKey]) kOut[lid][artKey] = { v: [], n: [], b: [] };
+      return kOut[lid][artKey];
+    };
+    const toSec = (t) => {
+      const num = Number(t) || 0;
+      if (!num) return Math.floor(Date.now() / 1000);
+      return num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
+    };
+    for (const [mk, list] of Object.entries(hl)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const lid = toKLawId(mk.slice(0, bar), bySlug, docs);
+      const artKey = mk.slice(bar + 1);
+      const slot = ensureSlot(lid, artKey);
+      for (const raw of list) {
+        const h = normHlItem(raw);
+        if (!h) continue;
+        sayac++;
+        const obj = { i: sayac, m: h.m, n: h.n || 0, r: HL_TO_K_COLOR[h.r] != null ? HL_TO_K_COLOR[h.r] : '', t: toSec(h.t) };
+        if (h.b) obj.b = true;
+        if (h.it) obj.it = true;
+        slot.v.push(obj);
+      }
+    }
+    for (const [mk, list] of Object.entries(notes)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const lid = toKLawId(mk.slice(0, bar), bySlug, docs);
+      const artKey = mk.slice(bar + 1);
+      const slot = ensureSlot(lid, artKey);
+      for (const n of list) {
+        if (!n || !String(n.text || '').trim()) continue;
+        sayac++;
+        slot.n.push({ i: sayac, m: n.q || '', n: n.n || 0, x: n.text, t: toSec(n.t) });
+      }
+    }
+    for (const [mk, list] of Object.entries(links)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const lid = toKLawId(mk.slice(0, bar), bySlug, docs);
+      const artKey = mk.slice(bar + 1);
+      const slot = ensureSlot(lid, artKey);
+      for (const lk of list) {
+        if (!lk || !lk.hl || !lk.hk) continue;
+        sayac++;
+        slot.b.push({
+          i: sayac,
+          hl: toKLawId(lk.hl, bySlug, docs),
+          hk: String(lk.hk),
+          hf: lk.hf ? String(lk.hf) : '',
+          ac: lk.ac || '',
+          t: toSec(lk.t),
+        });
+      }
+    }
+    return { v: 1, sayac, k: kOut, goc: { ...kGoc } };
+  }
+
+  function buildDefterMarkdown() {
+    const docs = allDocuments();
+    const bySlug = new Map(docs.map((x) => [x.k, x]));
+    const groups = new Map();
+    const ensure = (slug, key) => {
+      if (!groups.has(slug)) groups.set(slug, new Map());
+      const am = groups.get(slug);
+      if (!am.has(key)) am.set(key, { v: [], n: [], b: [] });
+      return am.get(key);
+    };
+    for (const [mk, list] of Object.entries(hl)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const slot = ensure(mk.slice(0, bar), mk.slice(bar + 1));
+      for (const raw of list) {
+        const h = normHlItem(raw);
+        if (h) slot.v.push(h);
+      }
+    }
+    for (const [mk, list] of Object.entries(notes)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const slot = ensure(mk.slice(0, bar), mk.slice(bar + 1));
+      for (const n of list) {
+        if (n && String(n.text || '').trim()) slot.n.push(n);
+      }
+    }
+    for (const [mk, list] of Object.entries(links)) {
+      const bar = mk.indexOf('|');
+      if (bar < 0 || !Array.isArray(list)) continue;
+      const slot = ensure(mk.slice(0, bar), mk.slice(bar + 1));
+      for (const lk of list) {
+        if (lk && lk.hl && lk.hk) slot.b.push(lk);
+      }
+    }
+
+    const out = ['# Çalışma defterim', ''];
+    for (const [slug, artMap] of groups) {
+      const meta = bySlug.get(slug);
+      out.push(`## ${meta ? trTitle(meta.title) : slug}`, '');
+      for (const [artKey, slot] of artMap) {
+        out.push(`### ${trTitle(etiket(artKey))}`);
+        for (const h of slot.v) {
+          out.push(`- ▌ [${hlStyleLabel(h)}] ${h.m.replace(/\r?\n/g, ' ')}`);
+        }
+        for (const n of slot.n) {
+          const prefix = n.q ? `“${String(n.q).replace(/\r?\n/g, ' ')}” → ` : '';
+          out.push(`- ✎ ${prefix}${String(n.text).replace(/\r?\n/g, '\n  ')}`);
+        }
+        for (const lk of slot.b) {
+          const tMeta = bySlug.get(lk.hl);
+          const tAb = lk.hBadge || (tMeta ? badgeInfo(tMeta).text : (lk.hNo || lk.hl));
+          const fkSuf = lk.hf ? `/${lk.hf}` : '';
+          const ac = lk.ac ? ` — ${lk.ac}` : '';
+          out.push(`- 🔗 ${tAb} ${trTitle(etiket(lk.hk))}${fkSuf}${ac}`);
+        }
+        out.push('');
+      }
+    }
+    return out.join('\n');
   }
 
   async function parseManualLinkExpr(curLawObj, rawInput, extraNote = '') {
@@ -183,8 +883,8 @@
       for (const tok0 of toks) {
         let tok = tok0.replace(/^(?:madde|md\.?|m\.?)\s+/i, '').trim();
         let fk = null;
-        const fm = tok.match(/^(.+?)\/(\d+)$/);
-        if (fm) { tok = fm[1].trim(); fk = parseInt(fm[2], 10); }
+        const fm = tok.match(/^(.+?)\/(\d+(?:-\d+)?(?:-[a-zçğıöşü])?)$/i);
+        if (fm) { tok = fm[1].trim(); fk = fm[2].toLowerCase(); }
 
         // Sayı aralığı desteği: 82-85 (en fazla 30 madde)
         const rngM = tok.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
@@ -743,17 +1443,26 @@
       title: 'Uygulama Olarak Yükle',
       subtitle: 'Tam ekran ve çevrimdışı kullanım',
       bodyHtml: `
+        <div class="pwa-guide-head">Android (Chrome / Edge)</div>
+        <ol class="pwa-steps">
+          <li>Sağ üstteki <strong>⋮ Menü</strong> simgesine dokunun.</li>
+          <li><strong>Uygulamayı yükle</strong> veya <strong>Ana ekrana ekle</strong> seçeneğine dokunun.</li>
+          <li>Chrome’da “Yükle” pasif görünüyorsa siteyi bir kez yenileyip Ayarlar → <strong>Önbelleği Temizle &amp; Uygulamayı Yenile</strong> düğmesine basın; ardından yeniden deneyin.</li>
+        </ol>
+        <div class="pwa-guide-head">Samsung Internet</div>
+        <ol class="pwa-steps">
+          <li>Adres çubuğundaki <strong>+ (Yükle)</strong> simgesine veya sağ alttaki <strong>≡ Menü → Sayfayı şuraya ekle → Ana ekran / Uygulamalar ekranı</strong> seçeneğine dokunun.</li>
+          <li>Android 14+ cihazlarda Samsung’un oluşturduğu WebAPK için <em>Play Protect</em> uyarısı çıkarsa <strong>Diğer ayrıntılar → Yine de yükle</strong> ile devam edebilir veya Chrome üzerinden kurabilirsiniz.</li>
+        </ol>
         <div class="pwa-guide-head">iPhone / iPad (Safari)</div>
         <ol class="pwa-steps">
           <li>Alttaki <strong>Paylaş</strong> simgesine (yukarı oklu kare) dokunun.</li>
           <li>Listeyi aşağı kaydırıp <strong>Ana Ekrana Ekle</strong> seçeneğine dokunun.</li>
           <li>Sağ üstteki <strong>Ekle</strong> düğmesine basın.</li>
         </ol>
-        <div class="pwa-guide-head">Android (Chrome / Edge)</div>
+        <div class="pwa-guide-head">Masaüstü (Chrome / Edge)</div>
         <ol class="pwa-steps">
-          <li>Sağ üstteki <strong>⋮ Menü</strong> simgesine dokunun.</li>
-          <li><strong>Uygulamayı yükle</strong> veya <strong>Ana ekrana ekle</strong> seçeneğini seçin.</li>
-          <li>Onaylayarak ana ekrana ekleyin.</li>
+          <li>Adres çubuğunun sağındaki <strong>Yükle</strong> simgesine veya <strong>⋮ Menü → Mevzuat uygulamasını yükle</strong> seçeneğine tıklayın.</li>
         </ol>`,
       footHtml: `<button class="btn btn-primary" id="pwa-guide-ok" style="flex:1">Tamam</button>`,
       onMount: (root) => {
@@ -788,6 +1497,31 @@
           try { localStorage.setItem('pwaDismissed', '1'); } catch {}
           banner.hidden = true;
         };
+      }
+    }
+
+    const diag = $('#pwa-diag-slot');
+    if (diag) {
+      const isSecure = window.isSecureContext || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      const hasManifest = Boolean(document.querySelector('link[rel="manifest"]'));
+      const hasSwCtrl = Boolean('serviceWorker' in navigator && navigator.serviceWorker.controller);
+      const pill = (ok, txt) => `<span class="pwa-diag-item ${ok ? 'is-ok' : 'is-warn'}">${ok ? '✓' : '•'} ${esc(txt)}</span>`;
+      diag.innerHTML = [
+        pill(isSecure, isSecure ? 'HTTPS hazır' : 'HTTPS gerekli'),
+        pill(hasManifest, hasManifest ? 'Manifest bağlı' : 'Manifest eksik'),
+        `<span class="pwa-diag-item ${hasSwCtrl ? 'is-ok' : 'is-warn'}" id="pwa-diag-sw">${hasSwCtrl ? '✓ SW aktif' : '• SW bekleniyor'}</span>`,
+        pill(standalone || Boolean(deferredInstallPrompt), standalone ? 'Kurulu' : (deferredInstallPrompt ? 'Kuruluma hazır' : 'Menüden kurulabilir')),
+        `<span class="pwa-diag-item">v21</span>`,
+      ].join('');
+      if (!hasSwCtrl && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration().then((reg) => {
+          const el = $('#pwa-diag-sw');
+          if (!el || !reg) return;
+          if (reg.active) {
+            el.className = 'pwa-diag-item is-ok';
+            el.textContent = '✓ SW kayıtlı (yenileyince devralır)';
+          }
+        }).catch(() => {});
       }
     }
 
@@ -1900,7 +2634,7 @@
   function openNoteEditor(slug, key, quote = '', existingId = null) {
     const mapKey = slug + '|' + key;
     const arr = notes[mapKey] || [];
-    const item = existingId ? arr.find((x) => x.id === existingId) : null;
+    const item = existingId != null ? arr.find((x) => String(x.id) === String(existingId)) : null;
     const qText = item ? item.q : quote;
     const initText = item ? item.text : '';
     const hasMarkup = (s) => /==|\*/.test(s || '');
@@ -2012,7 +2746,7 @@
         $('#note-cancel', foot).onclick = closeSheet;
         if (item) {
           $('#note-del', foot).onclick = () => {
-            notes[mapKey] = arr.filter((x) => x.id !== existingId);
+            notes[mapKey] = arr.filter((x) => String(x.id) !== String(existingId));
             if (!notes[mapKey].length) delete notes[mapKey];
             saveNotes();
             closeSheet();
@@ -2024,7 +2758,7 @@
           const txt = ta.value.trim();
           if (!txt) {
             if (item) {
-              notes[mapKey] = arr.filter((x) => x.id !== existingId);
+              notes[mapKey] = arr.filter((x) => String(x.id) !== String(existingId));
               if (!notes[mapKey].length) delete notes[mapKey];
               saveNotes();
               toast('Not silindi');
@@ -2062,29 +2796,48 @@
     const buildEntries = () => {
       const entries = [];
       for (const [mk, list] of Object.entries(notes)) {
-        const [slug, k] = mk.split('|');
+        const bar = mk.indexOf('|');
+        if (bar < 0 || !Array.isArray(list)) continue;
+        const slug = mk.slice(0, bar), k = mk.slice(bar + 1);
         for (const n of list) entries.push({ type: 'note', slug, k, ...n });
       }
       for (const [mk, list] of Object.entries(hl)) {
-        const [slug, k] = mk.split('|');
-        for (const [text, color] of list) entries.push({ type: 'hl', slug, k, text, color });
+        const bar = mk.indexOf('|');
+        if (bar < 0 || !Array.isArray(list)) continue;
+        const slug = mk.slice(0, bar), k = mk.slice(bar + 1);
+        list.forEach((raw, hlIdx) => {
+          const item = normHlItem(raw);
+          if (item) entries.push({ type: 'hl', slug, k, hlIdx, item, text: item.m, color: item.r });
+        });
       }
       for (const [mk, list] of Object.entries(links)) {
-        if (!Array.isArray(list)) continue;
-        const [slug, k] = mk.split('|');
+        const bar = mk.indexOf('|');
+        if (bar < 0 || !Array.isArray(list)) continue;
+        const slug = mk.slice(0, bar), k = mk.slice(bar + 1);
         for (const lk of list) entries.push({ type: 'link', slug, k, ...lk });
       }
       return entries;
     };
 
-    const colorNames = { r: 'Kırmızı', g: 'Yeşil', y: 'Sarı', m: 'Mor', t: 'Turkuaz' };
+    let nbFilter = 'all';
     let entries = buildEntries();
     const renderStat = () => `${entries.filter((x) => x.type === 'note').length} not · ${entries.filter((x) => x.type === 'hl').length} vurgu · ${entries.filter((x) => x.type === 'link').length} bağlantı`;
 
     v.innerHTML = `
-      <div class="law-head-bar">
+      <div class="law-head-bar" style="flex-wrap:wrap;gap:8px">
         <span class="law-stat" id="nb-stat">${renderStat()}</span>
-        <button class="btn btn-sm" id="nb-md">Markdown İndir</button>
+        <div class="nb-actions">
+          <button class="btn btn-sm" id="nb-imp">İçe Aktar</button>
+          <input id="nb-imp-file" type="file" accept=".json,.md" hidden>
+          <button class="btn btn-sm" id="nb-exp-k" title="k betiği ile birebir uyumlu defter.json indir">defter.json (k)</button>
+          <button class="btn btn-sm" id="nb-md">Markdown</button>
+        </div>
+      </div>
+      <div class="nb-filter-row" id="nb-filters">
+        <button class="chip is-on" data-nf="all">Tümü</button>
+        <button class="chip" data-nf="note">Notlar</button>
+        <button class="chip" data-nf="hl">Vurgular</button>
+        <button class="chip" data-nf="link">Bağlantılar</button>
       </div>
       <div class="input-box" style="margin-bottom:12px">
         ${IC.search}
@@ -2098,6 +2851,7 @@
       if (stEl) stEl.textContent = renderStat();
       const q = trDusur($('#nb-q').value.trim());
       const filtered = entries.filter((x) => {
+        if (nbFilter !== 'all' && x.type !== nbFilter) return false;
         if (!q) return true;
         const meta = bySlug.get(x.slug);
         if (x.type === 'link') {
@@ -2105,24 +2859,29 @@
           return trDusur(`${etiket(x.k)} ${meta ? meta.title : x.slug} ${x.hBadge || ''} ${etiket(x.hk)} ${x.ac || ''} ${tMeta ? tMeta.title : x.hTitle || x.hl}`).includes(q);
         }
         const bodyTxt = x.type === 'note' ? stripNoteMarkup(x.text || '') : (x.text || '');
-        return trDusur(`${bodyTxt} ${x.q || ''} ${etiket(x.k)} ${meta ? meta.title : x.slug}`).includes(q);
+        const styleTxt = x.type === 'hl' ? hlStyleLabel(x.item) : '';
+        return trDusur(`${bodyTxt} ${styleTxt} ${x.q || ''} ${etiket(x.k)} ${meta ? meta.title : x.slug}`).includes(q);
       });
       if (!filtered.length) {
-        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Henüz kayıt yok</h2><p>Bir maddede metin seçip vurgulayabilir, not veya elle bağlantı ekleyebilirsiniz.</p></div>`;
+        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Henüz kayıt yok</h2><p>Bir maddede metin seçip vurgulayabilir, not veya elle bağlantı ekleyebilir ya da <b>k</b> betiğinden çıkan <code>defter.json</code> / <code>.md</code> dosyasını içe aktarabilirsiniz.</p></div>`;
         return;
       }
       $('#nb-list').innerHTML = '<div class="card-list">' + filtered.map((x) => {
         const meta = bySlug.get(x.slug);
         const ab = meta ? badgeInfo(meta).text : x.slug.slice(0, 6).toUpperCase();
         if (x.type === 'note') {
-          return `<a class="list-item" href="${L(x.slug, x.k)}">
+          return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}">
             <span class="item-no">${esc(ab)}</span>
             <div class="item-body">
               <div class="item-title">${esc(etiket(x.k))} · ✎ Not</div>
               ${x.q ? `<div class="note-quote">“${esc(x.q.slice(0, 90))}”</div>` : ''}
               <span class="item-sub note-rendered" style="color:var(--ink)">${renderNoteHtml(x.text)}</span>
             </div>
-          </a>`;
+            <div class="nb-item-actions">
+              <button class="btn btn-sm btn-ghost" data-edit-nb-note="${esc(x.id)}" data-nb-slug="${esc(x.slug)}" data-nb-k="${esc(x.k)}" aria-label="Düzenle">✎</button>
+              <button class="btn btn-sm btn-ghost" data-del-nb-note="${esc(x.id)}" data-nb-slug="${esc(x.slug)}" data-nb-k="${esc(x.k)}" style="color:var(--r)" aria-label="Sil">×</button>
+            </div>
+          </div>`;
         }
         if (x.type === 'link') {
           const tMeta = bySlug.get(x.hl);
@@ -2134,26 +2893,59 @@
               <div class="item-title">${esc(etiket(x.k))} → <b style="color:var(--mlink)">${esc(tAb)} ${esc(etiket(x.hk))}${esc(fkSuf)}</b></div>
               <span class="item-sub">${esc(x.ac || (tMeta ? trTitle(tMeta.title) : trTitle(x.hTitle || x.hl)))}</span>
             </div>
-            <button class="btn btn-sm" data-go-nb="${esc(L(x.hl, x.hk, '', x.hf || null))}">Hedefe →</button>
+            <button class="btn btn-sm" data-go-nb="${esc(L(x.hl, x.hk, '', hfToFikraNum(x.hf)))}">Hedefe →</button>
             <button class="btn btn-sm btn-ghost" data-del-nb-link="${esc(x.id)}" style="color:var(--r)" aria-label="Sil">×</button>
           </div>`;
         }
-        return `<a class="list-item" href="${L(x.slug, x.k)}">
+        const cls = hlStyleClass(x.item);
+        const lbl = hlStyleLabel(x.item);
+        return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}">
           <span class="item-no">${esc(ab)}</span>
           <div class="item-body">
-            <div class="item-title">${esc(etiket(x.k))} · <span class="u${esc(x.color)}" style="padding:1px 6px">${esc(colorNames[x.color] || x.color)}</span></div>
+            <div class="item-title">${esc(etiket(x.k))} · <span class="${esc(cls)}" style="padding:1px 6px">${esc(lbl)}</span></div>
             <span class="item-sub" style="color:var(--ink)">${esc(x.text)}</span>
           </div>
-        </a>`;
+          <button class="btn btn-sm btn-ghost" data-del-nb-hl="${x.hlIdx}" data-nb-slug="${esc(x.slug)}" data-nb-k="${esc(x.k)}" style="color:var(--r)" aria-label="Sil">×</button>
+        </div>`;
       }).join('') + '</div>';
     };
 
+    $('#nb-filters').onclick = (e) => {
+      const b = e.target.closest('[data-nf]');
+      if (!b) return;
+      nbFilter = b.dataset.nf;
+      $('#nb-filters').querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b));
+      draw();
+    };
+
     $('#nb-list').onclick = (e) => {
-      const del = e.target.closest('[data-del-nb-link]');
-      if (del) {
+      const delLk = e.target.closest('[data-del-nb-link]');
+      if (delLk) {
         e.stopPropagation();
-        deleteManualLink(del.dataset.delNbLink);
+        deleteManualLink(delLk.dataset.delNbLink);
         toast('Bağlantı silindi');
+        draw();
+        return;
+      }
+      const delHl = e.target.closest('[data-del-nb-hl]');
+      if (delHl) {
+        e.stopPropagation();
+        deleteHighlightItem(delHl.dataset.nbSlug, delHl.dataset.nbK, parseInt(delHl.dataset.delNbHl, 10));
+        toast('Vurgu silindi');
+        draw();
+        return;
+      }
+      const editNote = e.target.closest('[data-edit-nb-note]');
+      if (editNote) {
+        e.stopPropagation();
+        openNoteEditor(editNote.dataset.nbSlug, editNote.dataset.nbK, '', parseFloat(editNote.dataset.editNbNote));
+        return;
+      }
+      const delNote = e.target.closest('[data-del-nb-note]');
+      if (delNote) {
+        e.stopPropagation();
+        deleteNoteItem(delNote.dataset.nbSlug, delNote.dataset.nbK, delNote.dataset.delNbNote);
+        toast('Not silindi');
         draw();
         return;
       }
@@ -2162,31 +2954,21 @@
     };
 
     $('#nb-q').oninput = draw;
+    $('#nb-imp').onclick = () => $('#nb-imp-file').click();
+    $('#nb-imp-file').onchange = async (e) => {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      await importBackupFile(f);
+      draw();
+    };
+    $('#nb-exp-k').onclick = () => {
+      const data = buildKDefterExport();
+      _downloadFile(JSON.stringify(data, null, 1), 'defter.json', 'application/json');
+      toast('k uyumlu defter.json indirildi');
+    };
     $('#nb-md').onclick = () => {
-      const lines = ['# Mevzuat Çalışma Defterim', ''];
-      const groups = new Map();
-      for (const x of entries) {
-        if (!groups.has(x.slug)) groups.set(x.slug, []);
-        groups.get(x.slug).push(x);
-      }
-      for (const [slug, arr] of groups) {
-        const meta = bySlug.get(slug);
-        lines.push(`## ${meta ? trTitle(meta.title) : slug}`, '');
-        for (const x of arr) {
-          if (x.type === 'note') lines.push(`- **${etiket(x.k)}** (Not)${x.q ? ` — “${x.q}”` : ''}: ${x.text}`);
-          else if (x.type === 'link') {
-            const tMeta = bySlug.get(x.hl);
-            const tAb = x.hBadge || (tMeta ? badgeInfo(tMeta).text : (x.hNo || x.hl));
-            lines.push(`- **${etiket(x.k)}** (Bağlantı) → ${tAb} ${etiket(x.hk)}${x.hf ? '/' + x.hf : ''}${x.ac ? ` — ${x.ac}` : ''}`);
-          } else lines.push(`- **${etiket(x.k)}** [${colorNames[x.color] || x.color}]: ${x.text}`);
-        }
-        lines.push('');
-      }
-      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'mevzuat-notlarim.md';
-      a.click();
+      _downloadFile(buildDefterMarkdown(), 'mevzuat-notlarim.md', 'text/markdown;charset=utf-8');
       toast('Markdown dosyası indirildi');
     };
     draw();
@@ -2916,23 +3698,94 @@
     };
   }
 
-  // ---- Metin Seçimi: Vurgu + Not + Kopyala Çubuğu ----
+  // ---- Metin Seçimi: Vurgu (Renk + Kalın + İtalik) + Not + Kopyala Çubuğu ----
   sb.innerHTML = [
     ['y', '#f2c94c', 'Sarı'],
     ['g', '#5fd49a', 'Yeşil'],
     ['r', '#ff7b6b', 'Kırmızı'],
-    ['m', '#c49ee8', 'Mor'],
+    ['m', '#5b9ef5', 'Mavi'],
     ['t', '#53d1d1', 'Turkuaz'],
-    ['0', '', 'Vurguyu kaldır'],
-  ].map(([c, bg, lbl]) => `<button data-c="${c}" title="${lbl}" style="${bg ? `background:${bg};border-color:transparent` : ''}">${c === '0' ? '✕' : ''}</button>`).join('') +
+  ].map(([c, bg, lbl]) => `<button data-c="${c}" title="${lbl}" style="background:${bg};border-color:transparent"></button>`).join('') +
+    `<button class="sb-fmt" data-fmt="b" title="Kalın (renkle birleşir)"><b>B</b></button>` +
+    `<button class="sb-fmt" data-fmt="it" title="İtalik (renkle birleşir)"><i>I</i></button>` +
+    `<button data-c="0" title="Vurguyu kaldır">✕</button>` +
     `<span class="sep"></span><button data-act="note" title="Seçili metne not ekle">${IC.note}</button><button data-act="copy" title="Kopyala">${IC.copy}</button>`;
+
+  function applySelectionStyle(selText, { color, toggleB = false, toggleIt = false, clear = false }) {
+    if (!curLaw || !curKey) return;
+    const key = curLaw.f + '|' + curKey;
+    let arr = (hl[key] || []).map(normHlItem).filter(Boolean);
+    const lines = String(selText || '').split(/\r?\n+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x.length >= 2);
+    if (!lines.length) return;
+    if (clear) {
+      arr = arr.filter((item) => {
+        const segs = item.m.includes('\n') ? item.m.split(/\r?\n+/).map((s) => norm(s.trim())).filter(Boolean) : [norm(item.m.trim())];
+        return !lines.some((x) => {
+          const nx = norm(x);
+          return segs.some((sg) => sg.includes(nx) || nx.includes(sg));
+        });
+      });
+    } else {
+      for (const x of lines) {
+        const nx = norm(x);
+        const idx = arr.findIndex((item) => norm(item.m.trim()) === nx);
+        if (idx >= 0) {
+          const ex = arr[idx];
+          if (color !== undefined) ex.r = (ex.r === color) ? '' : color;
+          if (toggleB) ex.b = !ex.b;
+          if (toggleIt) ex.it = !ex.it;
+          ex.t = Date.now();
+          if (!ex.r && !ex.b && !ex.it) arr.splice(idx, 1);
+        } else {
+          // Katmanlı vurgu: mevcut dış renk/biçim vurgularını silmeden üstüne uygula
+          arr.push({
+            m: x,
+            r: color || '',
+            b: Boolean(toggleB),
+            it: Boolean(toggleIt),
+            n: 0,
+            t: Date.now(),
+          });
+        }
+      }
+    }
+    if (arr.length) hl[key] = arr;
+    else delete hl[key];
+    saveHl();
+  }
+
+  function syncSelectionBarState(selText) {
+    let activeR = '', activeB = false, activeIt = false;
+    if (curLaw && curKey && selText) {
+      const list = (hl[curLaw.f + '|' + curKey] || []).map(normHlItem).filter(Boolean);
+      const ns = norm(selText.replace(/\s+/g, ' ').trim());
+      if (ns) {
+        for (const h of list) {
+          const segs = h.m.includes('\n') ? h.m.split(/\r?\n+/).map((s) => norm(s.trim())).filter(Boolean) : [norm(h.m.trim())];
+          if (segs.some((sg) => sg.includes(ns))) {
+            if (h.r) activeR = h.r;
+            if (h.b) activeB = true;
+            if (h.it) activeIt = true;
+          }
+        }
+      }
+    }
+    sb.querySelectorAll('button[data-c]').forEach((btn) => {
+      const c = btn.dataset.c;
+      btn.classList.toggle('is-on', c !== '0' && c === activeR);
+    });
+    const bBtn = sb.querySelector('button[data-fmt="b"]');
+    const iBtn = sb.querySelector('button[data-fmt="it"]');
+    if (bBtn) bBtn.classList.toggle('is-on', activeB);
+    if (iBtn) iBtn.classList.toggle('is-on', activeIt);
+  }
 
   sb.onpointerdown = (e) => {
     const b = e.target.closest('button');
     if (!b || !curLaw) return;
     e.preventDefault();
     const selText = getSelection().toString().trim();
-    if (!selText) return;
+    if (selText.length < 2) return;
     if (b.dataset.act === 'copy') {
       navigator.clipboard.writeText(selText).then(() => toast('Seçim kopyalandı'));
       getSelection().removeAllRanges();
@@ -2945,22 +3798,27 @@
       openNoteEditor(curLaw.f, curKey, selText.replace(/\s+/g, ' '));
       return;
     }
-    const key = curLaw.f + '|' + curKey;
-    let arr = hl[key] || [];
-    selText.split(/\n+/).map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 2).forEach((x) => {
-      arr = arr.filter((y) => !norm(y[0]).includes(norm(x)) && !norm(x).includes(norm(y[0])));
-      if (b.dataset.c !== '0') arr.push([x, b.dataset.c]);
-    });
-    if (arr.length) hl[key] = arr;
-    else delete hl[key];
-    saveHl();
+    if (b.dataset.fmt === 'b') {
+      applySelectionStyle(selText, { toggleB: true });
+    } else if (b.dataset.fmt === 'it') {
+      applySelectionStyle(selText, { toggleIt: true });
+    } else if (b.dataset.c === '0') {
+      applySelectionStyle(selText, { clear: true });
+    } else if (b.dataset.c) {
+      applySelectionStyle(selText, { color: b.dataset.c });
+    } else {
+      return;
+    }
     getSelection().removeAllRanges();
     sb.hidden = true;
     route();
   };
 
   document.addEventListener('selectionchange', () => {
-    sb.hidden = !(curView === 'a' && getSelection().toString().trim().length > 2 && sheetRoot.hidden);
+    const selText = getSelection().toString().trim();
+    const show = curView === 'a' && selText.length >= 2 && sheetRoot.hidden;
+    sb.hidden = !show;
+    if (show) syncSelectionBarState(selText);
   });
 
   // ---- Parasal Sınırlar, YDO Oranları & Hesaplayıcı Ekranı ----
@@ -3434,21 +4292,65 @@
       <div class="setting-card">
         <h3>Uygulama Olarak Yükle (PWA)</h3>
         <p class="setting-desc">Ana ekrana ekleyerek tarayıcı çubuğu olmadan, tam ekran ve çevrimdışı uygulama gibi kullanabilirsiniz.</p>
+        <div id="pwa-diag-slot" class="pwa-diag"></div>
         <div id="pwa-settings-slot"></div>
+        <button class="btn btn-sm btn-ghost" id="pwa-reset-cache" style="width:100%;margin-top:8px">Önbelleği Temizle &amp; Uygulamayı Yenile</button>
       </div>
 
       <div class="setting-card">
-        <h3>Yerel Mevzuat & Yedekleme</h3>
-        <p class="setting-desc">Özel .md dosyalarını içe aktarın; not ve vurgularınızı yedekleyin.</p>
-        <input id="fl" type="file" accept=".md,.txt" multiple class="field" style="margin-bottom:10px">
+        <h3>Yerel Mevzuat &amp; Defter Yedekleme</h3>
+        <p class="setting-desc">Özel kanun <code>.md</code> dosyalarını içe aktarın; çalışma defterini <b>k</b> betiği (<code>defter.json</code> / <code>.md</code>) veya site yedeğiyle iki yönlü eşitleyin.</p>
+        ${(() => {
+          const yDocs = ALL_META.filter((m) => m.k.startsWith('yerel-'));
+          if (!yDocs.length) return '';
+          return `<div class="sec-label" style="margin:6px 0 4px">Yerel Belgeler (${yDocs.length})</div><div class="yerel-list" id="yerel-list">` +
+            yDocs.map((m) => `<div class="yerel-item"><span class="yerel-item-name">${esc(trTitle(m.title || m.k))}</span><button class="btn btn-sm btn-ghost" data-del-yerel="${esc(m.k)}" style="color:var(--r)">Sil</button></div>`).join('') +
+            `</div>`;
+        })()}
+        <input id="fl" type="file" accept=".md,.txt,.json" multiple class="field" style="margin-bottom:10px">
+        <div class="seg-group" style="margin-bottom:8px">
+          <button class="btn btn-primary" id="bk-import">Yedekten / k’dan İçe Aktar</button>
+          <input id="bk-file" type="file" accept=".json,.md" hidden>
+        </div>
         <div class="seg-group">
-          <button class="btn" id="bk-export">Defteri Yedekle (JSON)</button>
-          <button class="btn" id="bk-import">Yedekten Geri Yükle</button>
-          <input id="bk-file" type="file" accept=".json" hidden>
+          <button class="btn" id="bk-export-k" title="k betiğinin ~/.local/share/k/defter.json dosyası ile birebir uyumlu">k Uyumlu İndir (defter.json)</button>
+          <button class="btn" id="bk-export">Tam Site Yedeği (JSON)</button>
         </div>
       </div>`;
 
     updatePwaUi();
+
+    $('#pwa-reset-cache').onclick = async () => {
+      try {
+        localStorage.removeItem('pwaDismissed');
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.unregister()));
+        }
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        toast('Önbellek temizlendi, yenileniyor…');
+        setTimeout(() => location.reload(), 300);
+      } catch {
+        toast('Önbellek temizlenemedi; tarayıcıdan yenileyin');
+      }
+    };
+
+    const yList = $('#yerel-list');
+    if (yList) {
+      yList.onclick = async (e) => {
+        const del = e.target.closest('[data-del-yerel]');
+        if (!del) return;
+        const k = del.dataset.delYerel;
+        await deleteDoc(k);
+        PARSED_CACHE.delete(k);
+        await refreshMeta();
+        toast('Yerel belge silindi');
+        renderSettings();
+      };
+    }
 
     $('#theme-seg').onclick = (e) => {
       const b = e.target.closest('[data-th]');
@@ -3539,41 +4441,62 @@
     };
 
     $('#fl').onchange = async (e) => {
-      let n = 0;
-      for (const f of e.target.files) {
+      const files = [...e.target.files];
+      e.target.value = '';
+      let lawCount = 0;
+      let defterStats = null;
+      for (const f of files) {
+        if (/\.json$/i.test(f.name)) {
+          await importBackupFile(f);
+          continue;
+        }
+        const txt = await f.text();
+        if (isDefterMarkdown(txt)) {
+          const st = await importDefterMarkdown(txt);
+          defterStats = defterStats
+            ? {
+                hlAdd: defterStats.hlAdd + st.hlAdd,
+                hlUpd: defterStats.hlUpd + st.hlUpd,
+                noteAdd: defterStats.noteAdd + st.noteAdd,
+                linkAdd: defterStats.linkAdd + st.linkAdd,
+                linkUpd: defterStats.linkUpd + st.linkUpd,
+                skippedLaws: defterStats.skippedLaws + st.skippedLaws,
+              }
+            : st;
+          continue;
+        }
         const slug = 'yerel-' + f.name.replace(/\.\w+$/, '');
-        await saveDoc(slug, await f.text(), 'yerel-' + Date.now(), { mulga: false, type: 'KANUN' });
-        n++;
+        await saveDoc(slug, txt, 'yerel-' + Date.now(), { mulga: false, type: 'KANUN' });
+        lawCount++;
       }
       await refreshMeta();
-      toast(`${n} dosya içe aktarıldı`);
+      if (defterStats && !lawCount) {
+        toast('Not defteri algılandı ve deftere aktarıldı — ' + _formatImportToast(defterStats));
+      } else if (defterStats && lawCount) {
+        toast(`${lawCount} kanun eklendi · ` + _formatImportToast(defterStats));
+      } else if (lawCount) {
+        toast(`${lawCount} dosya içe aktarıldı`);
+      }
       renderSettings();
     };
 
+    $('#bk-export-k').onclick = () => {
+      const data = buildKDefterExport();
+      _downloadFile(JSON.stringify(data, null, 1), 'defter.json', 'application/json');
+      toast('k uyumlu defter.json indirildi');
+    };
     $('#bk-export').onclick = () => {
-      const data = { v: 4, exportedAt: new Date().toISOString(), hl, notes, links, fav: getFavs(), parasalUser: PR ? PR.getUserData() : null };
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'mevzuat-yedek.json';
-      a.click();
+      const data = { v: 5, exportedAt: new Date().toISOString(), hl, notes, links, kGoc, fav: getFavs(), parasalUser: PR ? PR.getUserData() : null };
+      _downloadFile(JSON.stringify(data, null, 2), 'mevzuat-yedek.json', 'application/json');
       toast('Yedek indirildi');
     };
     $('#bk-import').onclick = () => $('#bk-file').click();
     $('#bk-file').onchange = async (e) => {
       const f = e.target.files[0];
+      e.target.value = '';
       if (!f) return;
-      try {
-        const d = JSON.parse(await f.text());
-        if (d.hl) { hl = { ...hl, ...d.hl }; saveHl(); }
-        if (d.notes) { notes = { ...notes, ...d.notes }; saveNotes(); }
-        if (d.links) { links = { ...links, ...d.links }; saveLinks(); }
-        if (Array.isArray(d.fav)) setFavs(d.fav);
-        if (PR && d.parasalUser) PR.saveUserData(d.parasalUser);
-        toast('Yedek geri yüklendi ✓');
-      } catch {
-        toast('Geçersiz yedek dosyası');
-      }
+      await importBackupFile(f);
+      renderSettings();
     };
   }
 

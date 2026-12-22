@@ -1,11 +1,11 @@
-const CACHE = 'mevzuat-v10';
+const CACHE = 'mevzuat-v11';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=20',
-  'parser.js?v=20',
-  'parasal.js?v=20',
-  'app.js?v=20',
+  'styles.css?v=21',
+  'parser.js?v=21',
+  'parasal.js?v=21',
+  'app.js?v=21',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',
@@ -17,7 +17,13 @@ const ASSETS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(CACHE)
-      .then((c) => Promise.all(ASSETS.map((a) => fetch(new Request(a, { cache: 'reload' })).then((r) => (r.ok ? c.put(a, r) : null)))))
+      .then((c) => Promise.all(
+        ASSETS.map((a) =>
+          fetch(new Request(a, { cache: 'reload' }))
+            .then((r) => (r.ok ? c.put(a, r) : null))
+            .catch(() => null)
+        )
+      ))
       .then(() => self.skipWaiting())
   );
 });
@@ -32,6 +38,7 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
+  if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
   const url = new URL(req.url);
   if (url.origin !== location.origin || req.method !== 'GET') return;
 
@@ -39,13 +46,13 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.endsWith('/sw.js') || url.pathname.endsWith('/manifest.webmanifest')) return;
 
   if (req.mode === 'navigate') {
-    // Navigate Request üzerinde cache:'no-cache' Fetch spec'te TypeError fırlatır
     e.respondWith(
-      fetch(req)
+      fetch(new Request(req.url, { cache: 'no-cache' }))
         .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put('index.html', copy));
+          if (res && res.ok && res.type === 'basic' && !res.redirected) {
+            const c1 = res.clone();
+            const c2 = res.clone();
+            caches.open(CACHE).then((c) => Promise.all([c.put('index.html', c1), c.put('./', c2)]));
           }
           return res;
         })
@@ -54,9 +61,16 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  let netReq;
+  try {
+    netReq = new Request(req, { cache: 'no-cache' });
+  } catch {
+    netReq = req;
+  }
+
   // Network-first (no-cache): çevrimiçiyken yeni sürümü alır, çevrimdışıyken önbellekten açar
   e.respondWith(
-    fetch(new Request(req, { cache: 'no-cache' }))
+    fetch(netReq)
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();

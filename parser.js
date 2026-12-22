@@ -3120,41 +3120,122 @@
   };
   const KW = Object.entries(W).map(([k, v]) => [new RegExp(`(?<![a-zçğıöşü])(?:${norm(v)})(?![a-zçğıöşü])`, 'g'), k]);
 
-  function paint(s, q, uh, kwOn = true) {
+  const _HL_COLOR_NORM = { r: 'r', k: 'r', g: 'g', y: 'y', s: 'y', m: 'm', t: 't', c: 't' };
+  function _normHlColor(col) {
+    const k = String(col || '').trim().toLowerCase();
+    return _HL_COLOR_NORM[k] || '';
+  }
+
+  function _normHlList(uh) {
+    const out = [];
+    if (!Array.isArray(uh)) return out;
+    for (const item of uh) {
+      if (Array.isArray(item)) {
+        const m = String(item[0] || '');
+        const r = _normHlColor(item[1]);
+        if (m && r) out.push({ m, r, b: false, it: false, n: 0 });
+      } else if (item && typeof item === 'object') {
+        const m = String(item.m || item.text || '');
+        const r = _normHlColor(item.r != null ? item.r : item.color);
+        const b = Boolean(item.b);
+        const it = Boolean(item.it);
+        const n = parseInt(item.n, 10) || 0;
+        if (m && (r || b || it)) out.push({ m, r, b, it, n });
+      }
+    }
+    return out;
+  }
+
+  function _computeHlLayers(text, uh) {
+    const len = text.length;
+    const bg = new Array(len).fill('');
+    const bold = new Array(len).fill(false);
+    const ital = new Array(len).fill(false);
+    const items = _normHlList(uh);
+    if (!items.length || !len) return { bg, bold, ital };
+    const n = norm(text);
+    if (n.length !== len) return { bg, bold, ital };
+    for (const h of items) {
+      const segs = h.m.includes('\n')
+        ? h.m.split(/\r?\n+/).map((x) => x.trim()).filter(Boolean)
+        : [h.m.trim()].filter(Boolean);
+      for (const seg of segs) {
+        const x = norm(seg);
+        if (!x) continue;
+        let idx = n.indexOf(x);
+        while (idx >= 0) {
+          for (let i = idx; i < idx + x.length; i++) {
+            if (h.r) bg[i] = 'u' + h.r;
+            if (h.b) bold[i] = true;
+            if (h.it) ital[i] = true;
+          }
+          idx = n.indexOf(x, idx + x.length);
+        }
+      }
+    }
+    return { bg, bold, ital };
+  }
+
+  function paint(s, q, uh, kwOn = true, preHl = null) {
     const n = norm(s);
     if (n.length !== s.length) return esc(s);
-    const c = [];
-    const mk = (a, b, cl) => { for (let i = a; i < b; i++) if (!c[i]) c[i] = cl; };
-    if (uh && uh.length) {
-      uh.forEach(([t, cl]) => {
-        const x = norm(t);
-        if (!x) return;
-        let idx = n.indexOf(x);
-        while (idx >= 0) { mk(idx, idx + x.length, 'u' + cl); idx = n.indexOf(x, idx + x.length); }
-      });
+    const len = s.length;
+    let bg, bold, ital, offset = 0;
+    if (preHl && preHl.bg && preHl.bold && preHl.ital) {
+      bg = preHl.bg;
+      bold = preHl.bold;
+      ital = preHl.ital;
+      offset = preHl.offset || 0;
+    } else {
+      const lay = _computeHlLayers(s, uh);
+      bg = lay.bg;
+      bold = lay.bold;
+      ital = lay.ital;
     }
+    const qHit = new Array(len).fill(false);
     if (q) {
       const x = norm(q);
       if (x) {
-        for (let i = n.indexOf(x); i >= 0; i = n.indexOf(x, i + x.length)) mk(i, i + x.length, 'q');
+        for (let i = n.indexOf(x); i >= 0; i = n.indexOf(x, i + x.length)) {
+          for (let k = i; k < i + x.length; k++) qHit[k] = true;
+        }
       }
     }
+    const kw = new Array(len).fill('');
     if (kwOn) {
       KW.forEach(([re, cl]) => {
         re.lastIndex = 0;
         let m;
         while ((m = re.exec(n))) {
           if (!m[0].length) { re.lastIndex++; continue; }
-          mk(m.index, m.index + m[0].length, cl);
+          for (let k = m.index; k < m.index + m[0].length; k++) {
+            if (!kw[k]) kw[k] = cl;
+          }
         }
       });
     }
+    const clsAt = (i) => {
+      const parts = [];
+      const hi = offset + i;
+      if (qHit[i]) {
+        parts.push('q');
+        if (bold[hi]) parts.push('ub');
+        if (ital[hi]) parts.push('ui');
+        return parts.join(' ');
+      }
+      if (bg[hi]) parts.push(bg[hi]);
+      if (bold[hi]) parts.push('ub');
+      if (ital[hi]) parts.push('ui');
+      if (kw[i]) parts.push(kw[i]);
+      return parts.join(' ');
+    };
     let h = '', i = 0;
-    while (i < s.length) {
+    while (i < len) {
+      const cl = clsAt(i);
       let j = i + 1;
-      while (j < s.length && c[j] === c[i]) j++;
+      while (j < len && clsAt(j) === cl) j++;
       const seg = esc(s.slice(i, j));
-      h += c[i] ? `<span class="${c[i]}">${seg}</span>` : seg;
+      h += cl ? `<span class="${cl}">${seg}</span>` : seg;
       i = j;
     }
     return h;
@@ -3172,6 +3253,21 @@
       const secByPara = maddeBolumAtiflari(law, art, selfNo);
       extraSecRefs = secByPara[paraIdx] || null;
     }
+    const hlLayers = (uh && uh.length && norm(p).length === p.length) ? _computeHlLayers(p, uh) : null;
+    const linkHlClasses = (aIdx, bIdx) => {
+      if (!hlLayers) return '';
+      let lbg = '', lb = false, li = false;
+      for (let i = aIdx; i < bIdx; i++) {
+        if (hlLayers.bg[i]) lbg = hlLayers.bg[i];
+        if (hlLayers.bold[i]) lb = true;
+        if (hlLayers.ital[i]) li = true;
+      }
+      const ps = [];
+      if (lbg) ps.push(lbg);
+      if (lb) ps.push('ub');
+      if (li) ps.push('ui');
+      return ps.length ? ' ' + ps.join(' ') : '';
+    };
     const refs = paraAtiflar(p, selfNo, selfKey, hasLocal, ch, extraSecRefs);
     const spans = [];
     const noteRx = /\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/g;
@@ -3196,7 +3292,10 @@
     let html = '', cur = 0;
     for (const sp of spans) {
       if (sp.a < cur) continue;
-      if (sp.a > cur) html += paint(p.slice(cur, sp.a), q, uh, kwOn);
+      if (sp.a > cur) {
+        const preHl = hlLayers ? { ...hlLayers, offset: cur } : null;
+        html += paint(p.slice(cur, sp.a), q, uh, kwOn, preHl);
+      }
       if (sp.t === 'note') {
         html += `<i class="note-tag">${esc(sp.v)}</i>`;
       } else if (sp.t === 'fn') {
@@ -3204,24 +3303,26 @@
         html += `<sup class="fn-ref${hasFn ? '' : ' fn-missing'}" data-f="${sp.v}" role="button" tabindex="0" aria-label="Dipnot ${sp.v}">${sp.v}</sup>`;
       } else if (sp.t === 'link') {
         const txt = esc(p.slice(sp.a, sp.b));
+        const lhl = linkHlClasses(sp.a, sp.b);
         if (sp.r.isSec) {
           if (sp.r.ext) {
             const ab = NO_TO_AB[sp.r.lawNo] || sp.r.lawNo;
-            html += `<a class="xref xref-sec xref-ext" data-law="${esc(sp.r.lawNo)}" data-sec="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(bolumEtiketOzet(null, sp.r.key))}">${txt}</a>`;
+            html += `<a class="xref xref-sec xref-ext${lhl}" data-law="${esc(sp.r.lawNo)}" data-sec="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(bolumEtiketOzet(null, sp.r.key))}">${txt}</a>`;
           } else {
-            html += `<a class="xref xref-sec" data-sec="${esc(sp.r.key)}" title="${esc(bolumEtiketOzet(law, sp.r.key))}">${txt}</a>`;
+            html += `<a class="xref xref-sec${lhl}" data-sec="${esc(sp.r.key)}" title="${esc(bolumEtiketOzet(law, sp.r.key))}">${txt}</a>`;
           }
         } else {
           const ctCls = sp.r.isCetvel ? ' xref-ct' : '';
           if (sp.r.ext) {
             const ab = NO_TO_AB[sp.r.lawNo] || sp.r.lawNo;
-            html += `<a class="xref xref-ext${ctCls}" data-law="${esc(sp.r.lawNo)}" data-k="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(etiket(sp.r.key))}">${txt}</a>`;
+            html += `<a class="xref xref-ext${ctCls}${lhl}" data-law="${esc(sp.r.lawNo)}" data-k="${esc(sp.r.key)}" title="${esc(ab)} · ${esc(etiket(sp.r.key))}">${txt}</a>`;
           } else {
-            html += `<a class="xref${ctCls}" data-k="${esc(sp.r.key)}" title="${esc(etiket(sp.r.key, law))}">${txt}</a>`;
+            html += `<a class="xref${ctCls}${lhl}" data-k="${esc(sp.r.key)}" title="${esc(etiket(sp.r.key, law))}">${txt}</a>`;
           }
         }
       } else if (sp.t === 'parasal') {
-        const inner = paint(p.slice(sp.a, sp.b), q, uh, kwOn);
+        const preHl = hlLayers ? { ...hlLayers, offset: sp.a } : null;
+        const inner = paint(p.slice(sp.a, sp.b), q, uh, kwOn, preHl);
         const titleAttr = sp.ps.title ? ` title="${esc(sp.ps.title)}"` : '';
         const badgeHtml = sp.ps.badge
           ? `<span class="money-pill${sp.ps.isOto ? ' is-oto' : ''}" data-parasal="1"${titleAttr}>${esc(sp.ps.badge)}</span>`
@@ -3230,19 +3331,22 @@
       }
       cur = sp.b;
     }
-    if (cur < p.length) html += paint(p.slice(cur), q, uh, kwOn);
+    if (cur < p.length) {
+      const preHl = hlLayers ? { ...hlLayers, offset: cur } : null;
+      html += paint(p.slice(cur), q, uh, kwOn, preHl);
+    }
     return html;
   }
 
   function renderPara(p, opts) {
     let html = renderInline(p, opts);
-    // Format leading fıkra / bent markers
+    // Format leading fıkra / bent markers (even when wrapped in highlight spans)
     const isParFikra = /^\(\d+\)/.test(p);
     const isNokFikra = !isParFikra && /^\d{1,2}\.(?:\s|$)/.test(p);
     const isBent = !isParFikra && !isNokFikra && BENT_RE.test(p);
-    if (isParFikra) html = html.replace(/^(\(\d+\))/, '<b class="f-num">$1</b>');
-    else if (isNokFikra) html = html.replace(/^(\d{1,2}\.)/, '<b class="f-num">$1</b>');
-    else if (isBent) html = html.replace(new RegExp(`^([${AL}]\\))`), '<b class="b-num">$1</b>');
+    if (isParFikra) html = html.replace(/^((?:<span[^>]*>)*)(\(\d+\))/, '$1<b class="f-num">$2</b>');
+    else if (isNokFikra) html = html.replace(/^((?:<span[^>]*>)*)(\d{1,2}\.)/, '$1<b class="f-num">$2</b>');
+    else if (isBent) html = html.replace(new RegExp(`^((?:<span[^>]*>)*)([${AL}]\\))`), '$1<b class="b-num">$2</b>');
 
     const cls = isBent ? 'para para-bent' : (isParFikra || isNokFikra) ? 'para para-fikra' : 'para';
     return `<p class="${cls}">${html}</p>`;
@@ -3317,36 +3421,47 @@
     m: 'm', mavi: 'm', blue: 'm',
     c: 'c', t: 'c', turkuaz: 'c', cyan: 'c',
   };
-  const _NOT_BICIM_RE = /==(?:\s*([a-zA-ZçğıöşüÇĞİÖŞÜ]{1,10})\s*::?\s*)?(.+?)==|\*\*(.+?)\*\*|\*(?!\s)(.+?)(?<!\s)\*/g;
+  const _NOT_BICIM_SRC = '==(?:\\s*([a-zA-ZçğıöşüÇĞİÖŞÜ]{1,10})\\s*::?\\s*)?(.+?)==|\\*\\*\\*(.+?)\\*\\*\\*|\\*\\*(.+?)\\*\\*|\\*(?!\\s)(.+?)(?<!\\s)\\*';
+  const _NOT_BICIM_RE = new RegExp(_NOT_BICIM_SRC, 'g');
 
   function stripNoteMarkup(text) {
-    return String(text || '').replace(_NOT_BICIM_RE, (_, _c, hlTxt, boldTxt, italTxt) => (
-      hlTxt != null ? hlTxt : (boldTxt != null ? boldTxt : (italTxt || ''))
-    ));
+    let s = String(text || '');
+    for (let pass = 0; pass < 4; pass++) {
+      const next = s.replace(_NOT_BICIM_RE, (_, _c, hlTxt, biTxt, boldTxt, italTxt) => (
+        hlTxt != null ? hlTxt : (biTxt != null ? biTxt : (boldTxt != null ? boldTxt : (italTxt || '')))
+      ));
+      if (next === s) break;
+      s = next;
+    }
+    return s;
+  }
+
+  function _renderNoteInline(seg, depth = 0) {
+    if (!seg) return '';
+    if (depth >= 6) return esc(seg);
+    const re = new RegExp(_NOT_BICIM_SRC, 'g');
+    let out = '', pos = 0, m;
+    while ((m = re.exec(seg))) {
+      if (m.index > pos) out += esc(seg.slice(pos, m.index));
+      if (m[2] != null) {
+        const rkHam = (m[1] || 's').trim();
+        const rk = _NOT_RENK_MAP[norm(rkHam)] || _NOT_RENK_MAP[rkHam.toLowerCase()] || 's';
+        out += `<mark class="nhl nhl-${rk}">${_renderNoteInline(m[2], depth + 1)}</mark>`;
+      } else if (m[3] != null) {
+        out += `<strong><em>${_renderNoteInline(m[3], depth + 1)}</em></strong>`;
+      } else if (m[4] != null) {
+        out += `<strong>${_renderNoteInline(m[4], depth + 1)}</strong>`;
+      } else if (m[5] != null) {
+        out += `<em>${_renderNoteInline(m[5], depth + 1)}</em>`;
+      }
+      pos = m.index + m[0].length;
+    }
+    if (pos < seg.length) out += esc(seg.slice(pos));
+    return out;
   }
 
   function renderNoteHtml(text) {
-    const lines = String(text || '').split('\n');
-    return lines.map((ln) => {
-      if (!ln) return '';
-      let out = '', pos = 0, m;
-      _NOT_BICIM_RE.lastIndex = 0;
-      while ((m = _NOT_BICIM_RE.exec(ln))) {
-        if (m.index > pos) out += esc(ln.slice(pos, m.index));
-        if (m[2] != null) {
-          const rkHam = (m[1] || 's').trim();
-          const rk = _NOT_RENK_MAP[norm(rkHam)] || _NOT_RENK_MAP[rkHam.toLowerCase()] || 's';
-          out += `<mark class="nhl nhl-${rk}">${esc(m[2])}</mark>`;
-        } else if (m[3] != null) {
-          out += `<strong>${esc(m[3])}</strong>`;
-        } else if (m[4] != null) {
-          out += `<em>${esc(m[4])}</em>`;
-        }
-        pos = m.index + m[0].length;
-      }
-      if (pos < ln.length) out += esc(ln.slice(pos));
-      return out;
-    }).join('<br>');
+    return String(text || '').split('\n').map((ln) => _renderNoteInline(ln, 0)).join('<br>');
   }
 
   // ---- Arama ----
