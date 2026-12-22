@@ -1448,6 +1448,7 @@
           <li>Sağ üstteki <strong>⋮ Menü</strong> simgesine dokunun.</li>
           <li><strong>Uygulamayı yükle</strong> veya <strong>Ana ekrana ekle</strong> seçeneğine dokunun.</li>
           <li>Chrome’da “Yükle” pasif görünüyorsa siteyi bir kez yenileyip Ayarlar → <strong>Önbelleği Temizle &amp; Uygulamayı Yenile</strong> düğmesine basın; ardından yeniden deneyin.</li>
+          <li>Telefonda <strong>AdGuard</strong> veya benzeri bir içerik engelleyici açıksa <em>Rahatsız Edici Öğeler / Mobil Uygulama Banner’ları</em> filtresi <code>&lt;link rel="manifest"&gt;</code> etiketini kaldırarak PWA kurulumunu engelleyebilir. Kurulum sırasında bu site için engelleyiciyi duraklatın (veya izin listesine ekleyin); kurulumdan sonra tekrar açabilirsiniz.</li>
         </ol>
         <div class="pwa-guide-head">Samsung Internet</div>
         <ol class="pwa-steps">
@@ -1508,11 +1509,59 @@
       const pill = (ok, txt) => `<span class="pwa-diag-item ${ok ? 'is-ok' : 'is-warn'}">${ok ? '✓' : '•'} ${esc(txt)}</span>`;
       diag.innerHTML = [
         pill(isSecure, isSecure ? 'HTTPS hazır' : 'HTTPS gerekli'),
-        pill(hasManifest, hasManifest ? 'Manifest bağlı' : 'Manifest eksik'),
+        `<span class="pwa-diag-item ${hasManifest ? 'is-ok' : 'is-warn'}" id="pwa-diag-manifest">${hasManifest ? '✓ Manifest bağlı' : '• Manifest etiketi eksik'}</span>`,
         `<span class="pwa-diag-item ${hasSwCtrl ? 'is-ok' : 'is-warn'}" id="pwa-diag-sw">${hasSwCtrl ? '✓ SW aktif' : '• SW bekleniyor'}</span>`,
         pill(standalone || Boolean(deferredInstallPrompt), standalone ? 'Kurulu' : (deferredInstallPrompt ? 'Kuruluma hazır' : 'Menüden kurulabilir')),
-        `<span class="pwa-diag-item">v21</span>`,
+        `<span class="pwa-diag-item">v22</span>`,
       ].join('');
+      const alertBox = $('#pwa-diag-alert');
+      if (alertBox) { alertBox.hidden = true; alertBox.innerHTML = ''; }
+      fetch('manifest.webmanifest', { cache: 'no-store' }).then(async (res) => {
+        const mEl = $('#pwa-diag-manifest');
+        const aEl = $('#pwa-diag-alert');
+        if (!mEl) return;
+        if (!res.ok) {
+          mEl.className = 'pwa-diag-item is-warn';
+          mEl.textContent = `• Manifest alınamadı (HTTP ${res.status})`;
+          if (aEl) {
+            aEl.innerHTML = `<strong>Manifest dosyasına erişilemedi (HTTP ${esc(String(res.status))}).</strong> Bağlantıyı kontrol edip sayfayı yenileyin.`;
+            aEl.hidden = false;
+          }
+          return;
+        }
+        let j = null;
+        try { j = await res.json(); } catch {}
+        const valid = Boolean(j && (j.name || j.short_name) && Array.isArray(j.icons) && j.icons.length);
+        if (!valid) {
+          mEl.className = 'pwa-diag-item is-warn';
+          mEl.textContent = '• Manifest geçersiz';
+          if (aEl) {
+            aEl.innerHTML = `<strong>Manifest dosyası geçerli JSON biçiminde değil.</strong> Önbelleği temizleyip sayfayı yenileyin.`;
+            aEl.hidden = false;
+          }
+        } else if (hasManifest) {
+          mEl.className = 'pwa-diag-item is-ok';
+          mEl.textContent = '✓ Manifest hazır';
+          if (aEl) { aEl.hidden = true; aEl.innerHTML = ''; }
+        } else {
+          mEl.className = 'pwa-diag-item is-warn';
+          mEl.textContent = '• Manifest etiketi engellendi';
+          if (aEl) {
+            aEl.innerHTML = `<strong>Manifest dosyası sunucuda mevcut, ancak sayfa etiketinden silinmiş.</strong> Telefonda <strong>AdGuard</strong> veya benzeri bir reklam engelleyici kullanıyorsanız <em>Rahatsız Edici Öğeler / Mobil Uygulama Banner’ları</em> filtresi <code>&lt;link rel="manifest"&gt;</code> etiketini kaldırarak PWA kurulumunu engeller. Kurulum sırasında bu site için engelleyiciyi duraklatın (veya izin listesine ekleyin), sayfayı yenileyip kurun; kurulumdan sonra tekrar açabilirsiniz.`;
+            aEl.hidden = false;
+          }
+        }
+      }).catch(() => {
+        const mEl = $('#pwa-diag-manifest');
+        const aEl = $('#pwa-diag-alert');
+        if (!mEl) return;
+        mEl.className = 'pwa-diag-item is-warn';
+        mEl.textContent = '• Manifest alınamadı (ağ hatası)';
+        if (aEl) {
+          aEl.innerHTML = `<strong>Manifest dosyası alınamadı (ağ hatası).</strong> İnternet bağlantınızı kontrol edip sayfayı yenileyin.`;
+          aEl.hidden = false;
+        }
+      });
       if (!hasSwCtrl && 'serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistration().then((reg) => {
           const el = $('#pwa-diag-sw');
@@ -4293,6 +4342,7 @@
         <h3>Uygulama Olarak Yükle (PWA)</h3>
         <p class="setting-desc">Ana ekrana ekleyerek tarayıcı çubuğu olmadan, tam ekran ve çevrimdışı uygulama gibi kullanabilirsiniz.</p>
         <div id="pwa-diag-slot" class="pwa-diag"></div>
+        <div id="pwa-diag-alert" class="pwa-diag-alert" hidden></div>
         <div id="pwa-settings-slot"></div>
         <button class="btn btn-sm btn-ghost" id="pwa-reset-cache" style="width:100%;margin-top:8px">Önbelleği Temizle &amp; Uygulamayı Yenile</button>
       </div>
@@ -4583,5 +4633,8 @@
       }
     });
     navigator.serviceWorker.register('sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persisted().then((p) => { if (!p) navigator.storage.persist(); }).catch(() => {});
+    }
   }
 })();

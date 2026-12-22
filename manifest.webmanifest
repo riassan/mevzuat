@@ -3,9 +3,10 @@
   "name": "Mevzuat — Açık Mevzuat Okuyucu",
   "short_name": "Mevzuat",
   "description": "Çevrimdışı Türkiye mevzuatı okuyucu: hızlı madde erişimi, dipnotlar, atıf önizleme ve çalışma defteri.",
-  "start_url": "/mevzuat/",
-  "scope": "/mevzuat/",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "any",
   "launch_handler": {
     "client_mode": "focus-existing"
   },
@@ -16,21 +17,22 @@
   "prefer_related_applications": false,
   "categories": ["books", "education", "reference"],
   "icons": [
-    { "src": "/mevzuat/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/mevzuat/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/mevzuat/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
-    { "src": "/mevzuat/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
   ],
   "screenshots": [
     {
-      "src": "/mevzuat/screenshot-mobile.png",
+      "src": "screenshot-mobile.png",
       "sizes": "390x844",
       "type": "image/png",
       "form_factor": "narrow",
       "label": "Mevzuat ana ekranı (mobil)"
     },
     {
-      "src": "/mevzuat/screenshot-desktop.png",
+      "src": "screenshot-desktop.png",
       "sizes": "1280x720",
       "type": "image/png",
       "form_factor": "wide",
@@ -42,22 +44,22 @@
       "name": "Çalışma Defterim",
       "short_name": "Defter",
       "description": "Kayıtlı vurgu, not ve madde bağlantıları",
-      "url": "/mevzuat/#/defter",
-      "icons": [{ "src": "/mevzuat/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "./#/defter",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Parasal Sınırlar & YDO",
       "short_name": "Parasal",
       "description": "Güncel parasal sınırlar, İPC ve YDO hesaplayıcı",
-      "url": "/mevzuat/#/parasal",
-      "icons": [{ "src": "/mevzuat/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "./#/parasal",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
       "name": "Ayarlar",
       "short_name": "Ayarlar",
       "description": "Görünüm, çevrimdışı arşiv ve uygulama ayarları",
-      "url": "/mevzuat/#/ayar",
-      "icons": [{ "src": "/mevzuat/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+      "url": "./#/ayar",
+      "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

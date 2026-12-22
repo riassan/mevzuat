@@ -1,11 +1,11 @@
-const CACHE = 'mevzuat-v11';
+const CACHE = 'mevzuat-v12';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=21',
-  'parser.js?v=21',
-  'parasal.js?v=21',
-  'app.js?v=21',
+  'styles.css?v=22',
+  'parser.js?v=22',
+  'parasal.js?v=22',
+  'app.js?v=22',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',
@@ -36,6 +36,10 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+function timeout(ms) {
+  return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms));
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
@@ -47,7 +51,7 @@ self.addEventListener('fetch', (e) => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(new Request(req.url, { cache: 'no-cache' }))
+      Promise.race([fetch(new Request(req.url, { cache: 'no-cache' })), timeout(4000)])
         .then((res) => {
           if (res && res.ok && res.type === 'basic' && !res.redirected) {
             const c1 = res.clone();
