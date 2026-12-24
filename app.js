@@ -10,7 +10,7 @@
     parse, etiket, anahtar, kanunAnahtarCoz, fikraHaritasi,
     maddeAtiflari, ilgiliKanunlar, gelenAtiflar,
     bolumCoz, bolumEtiketOzet, renderNoteHtml, stripNoteMarkup,
-    paint, renderPara, renderBlocks, aramaSonuc, eski, degisiklikTablosu,
+    paint, computeArticleHlLayers, renderPara, renderBlocks, aramaSonuc, eski, degisiklikTablosu,
   } = P;
 
   const $ = (s, ctx = document) => ctx.querySelector(s);
@@ -113,6 +113,7 @@
   }
 
   function mergeHighlight(mk, rawItem) {
+    const hasTs = Boolean(rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem) && Number(rawItem.t) > 0);
     const item = normHlItem(rawItem);
     if (!item) return 'skip';
     const arr = Array.isArray(hl[mk]) ? hl[mk].map(normHlItem).filter(Boolean) : [];
@@ -120,6 +121,18 @@
     const idx = arr.findIndex((x) => norm(x.m.trim()) === keyM && (x.n || 0) === (item.n || 0));
     if (idx >= 0) {
       const ex = arr[idx];
+      if (hasTs && item.t > (ex.t || 0)) {
+        const changed = (ex.r !== item.r || Boolean(ex.b) !== Boolean(item.b) || Boolean(ex.it) !== Boolean(item.it));
+        if (changed) {
+          ex.r = item.r;
+          ex.b = item.b;
+          ex.it = item.it;
+          ex.t = item.t;
+          hl[mk] = arr;
+          return 'updated';
+        }
+        return 'skip';
+      }
       let changed = false;
       if (item.r && item.r !== ex.r) { ex.r = item.r; changed = true; }
       if (item.b && !ex.b) { ex.b = true; changed = true; }
@@ -256,12 +269,35 @@
   function resolveKLawId(lid, docs) {
     const raw = String(lid || '').trim();
     if (!raw) return null;
+    if (raw === 'y:cbk') return pickDoc('1', docs, 'CB_KARARNAME');
+    if (raw === 'y:kit') return pickDoc('233', docs, 'KHK');
     const cbkM = raw.match(/^cbk:(\d+)(?::(.+))?$/i);
-    if (cbkM) return pickDoc(cbkM[1], docs, 'CB_KARARNAME');
+    if (cbkM) {
+      if (cbkM[2]) {
+        const tail = trDusur(cbkM[2]);
+        const hit = docs.find((x) => x.type === 'CB_KARARNAME' && String(x.no) === cbkM[1] && trDusur(x.k).includes(tail));
+        if (hit) return hit;
+      }
+      return pickDoc(cbkM[1], docs, 'CB_KARARNAME');
+    }
     const khkM = raw.match(/^khk:(\d+)(?::(.+))?$/i);
-    if (khkM) return pickDoc(khkM[1], docs, 'KHK');
+    if (khkM) {
+      if (khkM[2]) {
+        const tail = trDusur(khkM[2]);
+        const hit = docs.find((x) => x.type === 'KHK' && String(x.no) === khkM[1] && trDusur(x.k).includes(tail));
+        if (hit) return hit;
+      }
+      return pickDoc(khkM[1], docs, 'KHK');
+    }
     const mulgaM = raw.match(/^mulga:(\d+)(?::(.+))?$/i);
-    if (mulgaM) return pickDoc(mulgaM[1], docs, 'MULGA');
+    if (mulgaM) {
+      if (mulgaM[2]) {
+        const tail = trDusur(mulgaM[2]);
+        const hit = docs.find((x) => (x.mulga || x.type === 'MULGA') && String(x.no) === mulgaM[1] && trDusur(x.k).includes(tail));
+        if (hit) return hit;
+      }
+      return pickDoc(mulgaM[1], docs, 'MULGA');
+    }
     const yerelM = raw.match(/^y:(.+)$/i);
     if (yerelM) {
       const slug = 'yerel-' + yerelM[1];
@@ -280,19 +316,40 @@
     return resolveLawToken(raw, docs);
   }
 
+  function _slugKisa(slug) {
+    const idx = slug.indexOf('-');
+    return (idx >= 0 ? slug.slice(idx + 1) : slug).slice(0, 24);
+  }
+
   function toKLawId(slug, bySlug, docs) {
     const s = String(slug || '');
     if (s.startsWith('yerel-')) return 'y:' + s.slice(6);
     const doc = bySlug.get(s);
     if (doc) {
       const no = String(doc.no || '');
-      if (doc.type === 'CB_KARARNAME' && no) return 'cbk:' + no;
-      if (doc.type === 'KHK' && no) return 'khk:' + no;
+      if (doc.type === 'CB_KARARNAME' && no) {
+        const prim = pickDoc(no, docs, 'CB_KARARNAME');
+        const dups = docs.filter((x) => x.type === 'CB_KARARNAME' && String(x.no) === no);
+        return (dups.length > 1 && prim && prim.k !== doc.k) ? `cbk:${no}:${_slugKisa(s)}` : `cbk:${no}`;
+      }
+      if (doc.type === 'KHK' && no) {
+        const prim = pickDoc(no, docs, 'KHK');
+        const dups = docs.filter((x) => x.type === 'KHK' && String(x.no) === no);
+        return (dups.length > 1 && prim && prim.k !== doc.k) ? `khk:${no}:${_slugKisa(s)}` : `khk:${no}`;
+      }
       if ((doc.mulga || doc.type === 'MULGA') && no) {
-        const hasActive = docs.some((x) => String(x.no) === no && x.type === 'KANUN' && !x.mulga);
+        const hasActive = docs.some((x) => String(x.no) === no && !x.mulga && x.type !== 'MULGA');
+        const mulDups = docs.filter((x) => String(x.no) === no && (x.mulga || x.type === 'MULGA'));
+        const prim = pickDoc(no, docs, 'MULGA');
+        if (mulDups.length > 1 && prim && prim.k !== doc.k) return `mulga:${no}:${_slugKisa(s)}`;
         return hasActive ? 'mulga:' + no : no;
       }
-      if (no) return no;
+      if (no) {
+        const activeDups = docs.filter((x) => x.type === 'KANUN' && !x.mulga && String(x.no) === no);
+        const prim = pickDoc(no, docs, 'KANUN');
+        if (activeDups.length > 1 && prim && prim.k !== doc.k) return `${no}:${_slugKisa(s)}`;
+        return no;
+      }
     }
     const m = s.match(/^(\d+)-/);
     return m ? m[1] : s;
@@ -338,11 +395,14 @@
     let s = String(headingLeft || '').trim();
     if (!s) return '';
     const ns = norm(s);
-    if (ns === 'giris' || ns === 'giriş') return 'giris';
-    s = s.replace(/^madde\s+/i, '').trim();
-    const k = anahtar(s);
-    if (k) return k;
-    return trDusur(s).replace(/\s+/g, '');
+    if (ns === 'giris' || ns === 'giriş' || ns === 'baslangic' || ns === 'başlangıç') return 'giris';
+    const dupM = s.match(/^(.+?)\s+\((\d+)\)$/);
+    const core = dupM ? dupM[1].trim() : s;
+    const dupSuf = dupM ? `_${dupM[2]}` : '';
+    const coreNoM = core.replace(/^madde\s+/i, '').trim();
+    const k = anahtar(coreNoM);
+    if (k) return k + dupSuf;
+    return trDusur(coreNoM).replace(/\s+/g, '') + dupSuf;
   }
 
   function isDefterMarkdown(text) {
@@ -486,15 +546,17 @@
   function _parseMdLinkTarget(targetStr, docs) {
     const raw = String(targetStr || '').trim();
     if (!raw) return null;
-    const m = raw.match(/^(cbk\s+\d+|khk\s+\d+|\S+)\s+(.+)$/i);
+    const m = raw.match(/^(cbk\s+\d+|khk\s+\d+|m[üu]lga\s+\d+|\S+)\s+(.+)$/i);
     if (!m) return null;
     const lawTok = m[1].trim();
     const rest = m[2].trim();
     let tDoc = null;
     const cbkM = lawTok.match(/^cbk\s+(\d+)$/i);
     const khkM = lawTok.match(/^khk\s+(\d+)$/i);
+    const mulM = lawTok.match(/^m[üu]lga\s+(\d+)$/i);
     if (cbkM) tDoc = pickDoc(cbkM[1], docs, 'CB_KARARNAME');
     else if (khkM) tDoc = pickDoc(khkM[1], docs, 'KHK');
+    else if (mulM) tDoc = pickDoc(mulM[1], docs, 'MULGA');
     else tDoc = resolveLawToken(lawTok, docs);
     if (!tDoc) return null;
     let artPart = rest;
@@ -517,8 +579,14 @@
   }
 
   function _parseMdHlLabel(label) {
-    let r = '', b = false, it = false;
-    for (const part of String(label || '').split('+')) {
+    let r = '', b = false, it = false, n = 0;
+    let s = String(label || '').trim();
+    const nm = s.match(/\s+#(\d+)$/);
+    if (nm) {
+      n = Math.max(0, parseInt(nm[1], 10) - 1);
+      s = s.slice(0, nm.index).trim();
+    }
+    for (const part of s.split('+')) {
       const p = trDusur(part.trim());
       if (!p) continue;
       if (HL_LABEL_TO_CODE[p]) r = HL_LABEL_TO_CODE[p];
@@ -526,7 +594,7 @@
       else if (p === 'italik' || p === 'italic') it = true;
     }
     if (!r && !b && !it) return null;
-    return { r, b, it };
+    return { r, b, it, n };
   }
 
   async function importDefterMarkdown(text) {
@@ -537,6 +605,7 @@
     let curDoc = null;
     let curKey = null;
     let curNote = null;
+    let curHl = null;
 
     const flushNote = () => {
       if (!curNote) return;
@@ -548,21 +617,53 @@
       curNote = null;
     };
 
+    const flushHl = () => {
+      if (!curHl) return;
+      const mTxt = curHl.lines.join('\n').trim();
+      if (mTxt) {
+        const st = mergeHighlight(curHl.slug + '|' + curHl.key, { m: mTxt, r: curHl.r, b: curHl.b, it: curHl.it, n: curHl.n || 0 });
+        if (st === 'added') { stats.hlAdd++; hlDirty = true; }
+        else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+      }
+      curHl = null;
+    };
+
     const lines = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
-    for (const line of lines) {
+    for (let li = 0; li < lines.length; li++) {
+      const line = lines[li];
       if (curNote) {
         if (line.startsWith('  ')) {
           curNote.lines.push(line.slice(2));
           continue;
         }
+        if (line === '' && li + 1 < lines.length && lines[li + 1].startsWith('  ')) {
+          curNote.lines.push('');
+          continue;
+        }
         flushNote();
+      }
+      if (curHl) {
+        if (line.startsWith('  ')) {
+          curHl.lines.push(line.slice(2));
+          continue;
+        }
+        if (line === '' && li + 1 < lines.length && lines[li + 1].startsWith('  ')) {
+          curHl.lines.push('');
+          continue;
+        }
+        flushHl();
       }
       if (!line.trim()) continue;
       if (line.startsWith('# ')) continue;
       if (line.startsWith('## ')) {
-        const title = line.slice(3).trim();
-        curDoc = resolveLawByTitle(title, docs);
-        if (!curDoc) skippedSet.add(title);
+        const rawHeading = line.slice(3).trim();
+        const idM = rawHeading.match(/^(.*?)\s*\[([^\]]+)\]\s*$/);
+        if (idM) {
+          curDoc = resolveKLawId(idM[2].trim(), docs) || resolveLawByTitle(idM[1].trim(), docs);
+        } else {
+          curDoc = resolveLawByTitle(rawHeading, docs);
+        }
+        if (!curDoc) skippedSet.add(rawHeading);
         curKey = null;
         continue;
       }
@@ -573,15 +674,12 @@
       }
       if (!curDoc) continue;
 
-      // k formatı: vurgu
+      // k formatı: vurgu (çok satırlı devam satırları 2 boşluk girintili)
       const kv = line.match(/^- ▌ \[([^\]]+)\]\s*(.*)$/);
       if (kv && curKey) {
         const style = _parseMdHlLabel(kv[1]);
-        const mTxt = kv[2].trim();
-        if (style && mTxt) {
-          const st = mergeHighlight(curDoc.k + '|' + curKey, { m: mTxt, r: style.r, b: style.b, it: style.it, n: 0, t: Date.now() });
-          if (st === 'added') { stats.hlAdd++; hlDirty = true; }
-          else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+        if (style) {
+          curHl = { slug: curDoc.k, key: curKey, r: style.r, b: style.b, it: style.it, n: style.n || 0, lines: [kv[2]] };
         }
         continue;
       }
@@ -619,7 +717,7 @@
         if (artKey) curNote = { slug: curDoc.k, key: artKey, q: sn[2] || '', lines: [sn[3]] };
         continue;
       }
-      const sl = line.match(/^- \*\*(.+?)\*\* \(Bağlantı\) → (\S+(?: \d+)?)\s+(.+?)(?:\s+[—–]\s+(.*))?$/);
+      const sl = line.match(/^- \*\*(.+?)\*\* \(Bağlantı\) → ((?:cbk|khk|m[üu]lga)\s+\d+|\S+)\s+(.+?)(?:\s+[—–]\s+(.*))?$/i);
       if (sl) {
         const artKey = parseMdArtKey(sl[1]);
         const target = _parseMdLinkTarget(`${sl[2]} ${sl[3]}`, docs);
@@ -635,15 +733,13 @@
       if (sh) {
         const artKey = parseMdArtKey(sh[1]);
         const style = _parseMdHlLabel(sh[2]);
-        const mTxt = sh[3].trim();
-        if (artKey && style && mTxt) {
-          const st = mergeHighlight(curDoc.k + '|' + artKey, { m: mTxt, r: style.r, b: style.b, it: style.it, n: 0, t: Date.now() });
-          if (st === 'added') { stats.hlAdd++; hlDirty = true; }
-          else if (st === 'updated') { stats.hlUpd++; hlDirty = true; }
+        if (artKey && style) {
+          curHl = { slug: curDoc.k, key: artKey, r: style.r, b: style.b, it: style.it, n: style.n || 0, lines: [sh[3]] };
         }
       }
     }
     flushNote();
+    flushHl();
     if (hlDirty) saveHl();
     if (noteDirty) saveNotes();
     if (linkDirty) saveLinks();
@@ -802,11 +898,13 @@
     const out = ['# Çalışma defterim', ''];
     for (const [slug, artMap] of groups) {
       const meta = bySlug.get(slug);
-      out.push(`## ${meta ? trTitle(meta.title) : slug}`, '');
+      const kId = toKLawId(slug, bySlug, docs);
+      out.push(`## ${meta ? trTitle(meta.title) : slug} [${kId}]`, '');
       for (const [artKey, slot] of artMap) {
         out.push(`### ${trTitle(etiket(artKey))}`);
         for (const h of slot.v) {
-          out.push(`- ▌ [${hlStyleLabel(h)}] ${h.m.replace(/\r?\n/g, ' ')}`);
+          const occ = (h.n || 0) > 0 ? ` #${(h.n || 0) + 1}` : '';
+          out.push(`- ▌ [${hlStyleLabel(h)}${occ}] ${h.m.replace(/\r?\n/g, '\n  ')}`);
         }
         for (const n of slot.n) {
           const prefix = n.q ? `“${String(n.q).replace(/\r?\n/g, ' ')}” → ` : '';
@@ -1009,7 +1107,7 @@
     if (doc.type === 'KHK') return { text: 'KHK ' + (doc.no || ''), cls: 'badge-khk' };
     if (doc.mulga || doc.type === 'MULGA') {
       const ab = NO_TO_AB[doc.no];
-      return { text: ab || 'MÜLGA', cls: 'badge-mulga' };
+      return { text: ab || (doc.no ? 'MÜLGA ' + doc.no : 'MÜLGA'), cls: 'badge-mulga' };
     }
     return { text: NO_TO_AB[doc.no] || doc.no || '', cls: '' };
   }
@@ -2987,7 +3085,7 @@
       const editNote = e.target.closest('[data-edit-nb-note]');
       if (editNote) {
         e.stopPropagation();
-        openNoteEditor(editNote.dataset.nbSlug, editNote.dataset.nbK, '', parseFloat(editNote.dataset.editNbNote));
+        openNoteEditor(editNote.dataset.nbSlug, editNote.dataset.nbK, '', editNote.dataset.editNbNote);
         return;
       }
       const delNote = e.target.closest('[data-del-nb-note]');
@@ -3487,15 +3585,16 @@
     const titleSups = a.titleFns.filter((n) => law.fn[n]).map((n) => `<sup class="fn-ref" data-f="${n}" role="button" tabindex="0">${n}</sup>`).join('');
     const sonDegText = a.sondeg ? `Son değişiklik: ${a.sondeg.slice(6, 8)}.${a.sondeg.slice(4, 6)}.${a.sondeg.slice(0, 4)}` : '';
 
+    const artHl = (uh && uh.length) ? computeArticleHlLayers(a, uh) : null;
     const artBodyHtml = a.tabloBloklar
       ? renderBlocks(a.tabloBloklar, {
-          q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
+          q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
           cetvelHarita: law.cetvelHarita, law, art: a, kwOn, fnMap: law.fn,
           parasalSpansMap: pSpans, fMap, fk, focusActive,
         })
       : a.paras.map((p, pi) => {
           let h = renderPara(p, {
-            q, uh, selfNo: law.no, selfKey: a.k, hasLocal,
+            q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
             cetvelHarita: law.cetvelHarita, law, art: a, paraIdx: pi, kwOn, fnMap: law.fn,
             parasalSpans: pSpans[pi] || null,
           });
@@ -3706,7 +3805,7 @@
         return;
       }
       const editBtn = e.target.closest('[data-edit-note]');
-      if (editBtn) { openNoteEditor(law.f, a.k, '', parseFloat(editBtn.dataset.editNote)); return; }
+      if (editBtn) { openNoteEditor(law.f, a.k, '', editBtn.dataset.editNote); return; }
       const ps = e.target.closest('[data-peek-self]');
       if (ps) { openArticlePeek(law.f, ps.dataset.peekSelf, true); return; }
       const pe = e.target.closest('[data-peek-ext]');
@@ -3760,7 +3859,76 @@
     `<button data-c="0" title="Vurguyu kaldır">✕</button>` +
     `<span class="sep"></span><button data-act="note" title="Seçili metne not ekle">${IC.note}</button><button data-act="copy" title="Kopyala">${IC.copy}</button>`;
 
-  function applySelectionStyle(selText, { color, toggleB = false, toggleIt = false, clear = false }) {
+  function _paraOffsetFromDom(paraEl, container, offset) {
+    const walker = document.createTreeWalker(paraEl, NodeFilter.SHOW_TEXT);
+    let total = 0;
+    let node;
+    while ((node = walker.nextNode())) {
+      const supEl = node.parentElement && node.parentElement.closest('sup.fn-ref');
+      if (supEl) {
+        const fnStr = `[${supEl.dataset.f || node.textContent}]`;
+        if (node === container) {
+          total += Math.min(offset, fnStr.length);
+          break;
+        }
+        total += fnStr.length;
+        continue;
+      }
+      if (node === container) {
+        total += offset;
+        break;
+      }
+      total += node.textContent.length;
+    }
+    return total;
+  }
+
+  function computeSelectionOccurrence(selLine, domRange = null) {
+    if (!curLaw || !curKey || !selLine) return 0;
+    const sel = getSelection();
+    const range = domRange || (sel && sel.rangeCount ? sel.getRangeAt(0) : null);
+    if (!range) return 0;
+    const artIdx = curLaw.idx[curKey];
+    if (artIdx == null) return 0;
+    const a = curLaw.arts[artIdx];
+    const artBody = $('#art-body');
+    if (!artBody) return 0;
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const paraEl = startEl && startEl.closest('.para');
+    if (!paraEl || !artBody.contains(paraEl)) return 0;
+    const paraEls = [...artBody.querySelectorAll('.para')];
+    const domPi = paraEls.indexOf(paraEl);
+    if (domPi < 0) return 0;
+    let pi = domPi;
+    if (a.tabloBloklar) {
+      let pSeen = 0, curPi = 0;
+      for (const b of a.tabloBloklar) {
+        if (b.t === 'p') {
+          if (pSeen === domPi) { pi = b._pi != null ? b._pi : curPi; break; }
+          pSeen++; curPi++;
+        } else if (b.t === 'baslik') curPi++;
+        else if (b.t === 'tablo') {
+          curPi += (b.alt ? 1 : 0) + ((b.sutunlar || []).length ? 1 : 0) + (b.satirlar || []).length;
+        }
+      }
+    }
+    if (!a.paras[pi]) return 0;
+    let poff = 0;
+    for (let i = 0; i < pi; i++) poff += a.paras[i].length + 1;
+    const localOff = _paraOffsetFromDom(paraEl, range.startContainer, range.startOffset);
+    const artStart = poff + Math.min(localOff, a.paras[pi].length);
+    const fullN = norm(a.paras.join('\n'));
+    const needleN = norm(String(selLine).replace(/\s+/g, ' ').trim());
+    if (!needleN) return 0;
+    let occ = 0, idx = fullN.indexOf(needleN);
+    while (idx >= 0 && idx < artStart) {
+      occ++;
+      idx = fullN.indexOf(needleN, idx + needleN.length);
+    }
+    return occ;
+  }
+
+  function applySelectionStyle(selText, { color, toggleB = false, toggleIt = false, clear = false }, domRange = null) {
     if (!curLaw || !curKey) return;
     const key = curLaw.f + '|' + curKey;
     let arr = (hl[key] || []).map(normHlItem).filter(Boolean);
@@ -3769,15 +3937,21 @@
     if (clear) {
       arr = arr.filter((item) => {
         const segs = item.m.includes('\n') ? item.m.split(/\r?\n+/).map((s) => norm(s.trim())).filter(Boolean) : [norm(item.m.trim())];
-        return !lines.some((x) => {
+        return !lines.some((x, li) => {
           const nx = norm(x);
+          const occ = li === 0 ? computeSelectionOccurrence(x, domRange) : null;
+          if (occ !== null && item.m.trim() && norm(item.m.trim()) === nx) {
+            return (item.n || 0) === occ;
+          }
           return segs.some((sg) => sg.includes(nx) || nx.includes(sg));
         });
       });
     } else {
-      for (const x of lines) {
+      for (let li = 0; li < lines.length; li++) {
+        const x = lines[li];
         const nx = norm(x);
-        const idx = arr.findIndex((item) => norm(item.m.trim()) === nx);
+        const occN = li === 0 ? computeSelectionOccurrence(x, domRange) : 0;
+        const idx = arr.findIndex((item) => norm(item.m.trim()) === nx && (item.n || 0) === occN);
         if (idx >= 0) {
           const ex = arr[idx];
           if (color !== undefined) ex.r = (ex.r === color) ? '' : color;
@@ -3792,7 +3966,7 @@
             r: color || '',
             b: Boolean(toggleB),
             it: Boolean(toggleIt),
-            n: 0,
+            n: occN,
             t: Date.now(),
           });
         }
@@ -3809,9 +3983,11 @@
       const list = (hl[curLaw.f + '|' + curKey] || []).map(normHlItem).filter(Boolean);
       const ns = norm(selText.replace(/\s+/g, ' ').trim());
       if (ns) {
+        const occN = computeSelectionOccurrence(selText.split(/\r?\n+/)[0] || selText);
         for (const h of list) {
           const segs = h.m.includes('\n') ? h.m.split(/\r?\n+/).map((s) => norm(s.trim())).filter(Boolean) : [norm(h.m.trim())];
-          if (segs.some((sg) => sg.includes(ns))) {
+          const exactSame = norm(h.m.trim()) === ns;
+          if (exactSame ? ((h.n || 0) === occN) : segs.some((sg) => sg.includes(ns))) {
             if (h.r) activeR = h.r;
             if (h.b) activeB = true;
             if (h.it) activeIt = true;
@@ -3833,32 +4009,34 @@
     const b = e.target.closest('button');
     if (!b || !curLaw) return;
     e.preventDefault();
-    const selText = getSelection().toString().trim();
+    const sel = getSelection();
+    const selText = sel.toString().trim();
     if (selText.length < 2) return;
+    const domRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
     if (b.dataset.act === 'copy') {
       navigator.clipboard.writeText(selText).then(() => toast('Seçim kopyalandı'));
-      getSelection().removeAllRanges();
+      sel.removeAllRanges();
       sb.hidden = true;
       return;
     }
     if (b.dataset.act === 'note') {
-      getSelection().removeAllRanges();
+      sel.removeAllRanges();
       sb.hidden = true;
       openNoteEditor(curLaw.f, curKey, selText.replace(/\s+/g, ' '));
       return;
     }
     if (b.dataset.fmt === 'b') {
-      applySelectionStyle(selText, { toggleB: true });
+      applySelectionStyle(selText, { toggleB: true }, domRange);
     } else if (b.dataset.fmt === 'it') {
-      applySelectionStyle(selText, { toggleIt: true });
+      applySelectionStyle(selText, { toggleIt: true }, domRange);
     } else if (b.dataset.c === '0') {
-      applySelectionStyle(selText, { clear: true });
+      applySelectionStyle(selText, { clear: true }, domRange);
     } else if (b.dataset.c) {
-      applySelectionStyle(selText, { color: b.dataset.c });
+      applySelectionStyle(selText, { color: b.dataset.c }, domRange);
     } else {
       return;
     }
-    getSelection().removeAllRanges();
+    sel.removeAllRanges();
     sb.hidden = true;
     route();
   };

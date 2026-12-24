@@ -6,13 +6,13 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const PARSER_V = 18;
+  const PARSER_V = 19;
   const SUPD = '⁰¹²³⁴⁵⁶⁷⁸⁹';
   const AL = 'A-Za-zçğıöşüÇĞİÖŞÜ';
   const LET = '[A-Za-zçğıöşüÇĞİÖŞÜâîûÂÎÛ]';
   const NOT_LET = `(?!${LET})`;
   const TI = '[Iıİi]';
-  const OK = { 'geçici': 'gecici', 'ek': 'ek', 'mükerrer': 'mukerrer' };
+  const OK = { 'geçici': 'gecici', 'ek': 'ek', 'mükerrer': 'mukerrer', 'muvakkat': 'gecici' };
 
   // Kısaltma tablosu (kanun no, ad, kısaltma)
   const KIS_TABLO = [
@@ -46,6 +46,7 @@
     ['my', '4483', 'MEMURLAR VE DİĞER KAMU GÖREVLİLERİNİN YARGILANMASI HAKKINDA KANUN'],
     ['faiz', '3095', 'KANUNİ FAİZ VE TEMERRÜT FAİZİNE İLİŞKİN KANUN'],
     ['sendika', '6356', 'SENDİKALAR VE TOPLU İŞ SÖZLEŞMESİ KANUNU'],
+    ['skk', '6356', 'SENDİKALAR VE TOPLU İŞ SÖZLEŞMESİ KANUNU'],
     ['titrk', '6750', 'TİCARİ İŞLEMLERDE TAŞINIR REHNİ KANUNU'],
     ['spk', '2820', 'SİYASÎ PARTİLER KANUNU'],
     ['mvk', '2839', 'MİLLETVEKİLİ SEÇİMİ KANUNU'],
@@ -130,7 +131,7 @@
 
   const MU_SLUG = /yururlukten-kaldiril|mulga/i;
 
-  const HEAD_RE = /^((?:(?:geçici|ek|mükerrer)\s+)*)madde[\s:\-–—]*(\d+(?:\/[a-zçğıöşü]+)?)/;
+  const HEAD_RE = /^((?:(?:geçici|ek|mükerrer|muvakkat)\s+)*)madde[\s:\-–—\u2012]*(\d+(?:\/[a-zçğıöşü]+)?)/;
   const SON_RE = new RegExp(
     '(?:' +
     '(?:^|\\b)(?:\\d+\\s+)?sayili\\s+kanun(?:a|un|lara)?\\s+(?:ek\\s+ve\\s+değişiklik|işlenemeyen)\\b' +
@@ -139,10 +140,10 @@
     '|\\bek\\s+ve\\s+değişiklik\\s+getiren\\b' +
     '|^yürürlüğe\\s+giriş\\s+tarih(?:i|ini|leri|lerini)?\\s*:?$' +
     '|\\byürürlüğe\\s+giriş\\s+tarih(?:i|ini|leri|lerini)\\s+göster(?:ir|en)\\b' +
-    '|\\bk(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b' +
-    '|\\bcumhurbaşkanliği\\s+karar?name(?:si|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b' +
+    '|\\bk(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b(?!\\s+yapilmasina\\s+dair)' +
+    '|\\bcumhurbaşkanliği\\s+karar?name(?:si|sine|sinde|sinin)?\\s+(?:ek\\s+ve\\s+)?değişiklik\\b(?!\\s+yapilmasina\\s+dair)' +
     '|\\b(?:kanun(?:a|un|lara)?|k(?:hk|arar?name)(?:ye|lere|sine|sinde|sinin)?)\\s+işlenemeyen\\b' +
-    '|\\bmülga\\s+hükümler\\b' +
+    '|^(?:\\d+\\s+sayili\\s+kanunun\\s+)?mülga\\s+hükümler(?:i)?\\s*:?$' +
     ')'
   );
   const BIRIM_RE = /^(?:\S+[ \t]+){0,3}(kitap|kisim|bap|bab|bölüm|fasil|ayirim)[ \t0-9ivxlcdm:.\-–—]*$/;
@@ -170,21 +171,27 @@
     return best;
   }
 
-  const _PH_OK_RE = new RegExp(`^\\s*(?:[-–—:.*]|$|\\((?:ek|değişik|mülga|iptal|yeniden|başliği)${NOT_LET})`);
-  const _PH_BAD_DOT_RE = new RegExp(`^\\s*\\.\\s*(?:fikr|bend|bent|madd|cuml|paragraf|sayili|tarih|numarali|hukm|alt\\s+bend|ve${NOT_LET}|veya${NOT_LET}|ile${NOT_LET}|ila${NOT_LET})`);
+  const _PH_OK_RE = new RegExp(`^\\s*(?:[-–—\\u2012:.*]|$|\\((?:ek|değişik|mülga|iptal|yeniden|başliği)${NOT_LET})`);
+  const _PH_SEP_RE = new RegExp(`^\\s*(?:[-–—\\u2012:.]|\\((?:ek|değişik|mülga|iptal|yeniden|başliği)${NOT_LET})`);
+  const _PH_BAD_PAREN_RE = /^\s*\.?\s*\)/;
+  const _PH_BAD_DOT_RE = new RegExp(`^\\s*\\.\\s*(?:fikr|bend|bent|madd|cuml|paragraf|sayili|tarih|numarali|hukm|alt\\s+bend|\\d{1,2}\\s*\\.\\s*(?:19|20)\\d{2}|ve${NOT_LET}|veya${NOT_LET}|ile${NOT_LET}|ila${NOT_LET})`);
 
   function parseHead(line, gevsek) {
     const s = line.replace(/^[\s#*]+/, '');
+    if (!s || (s[0] !== 'M' && s[0] !== 'E' && s[0] !== 'G')) return null;
     const n = norm(s);
     const m = n.match(HEAD_RE);
     if (!m) return null;
     const kalanN = n.slice(m[0].length);
-    if (!gevsek && (!_PH_OK_RE.test(kalanN) || _PH_BAD_DOT_RE.test(kalanN))) return null;
+    if (!gevsek) {
+      if (_PH_BAD_PAREN_RE.test(kalanN) || !_PH_OK_RE.test(kalanN) || _PH_BAD_DOT_RE.test(kalanN)) return null;
+    }
+    const hasSep = _PH_SEP_RE.test(kalanN);
     const p = m[1].trim();
     const num = trLower(n.length === s.length ? s.slice(m[0].length - m[2].length, m[0].length) : m[2]);
     const key = p.split(/\s+/).filter(Boolean).map((x) => OK[x]).join('') + num;
-    const rest = s.slice(m[0].length).replace(/^[\s*]*(?:[-–—:.][\s*]*)+/, '').replace(/^[\s*]+/, '');
-    return { key, p, num, rest };
+    const rest = s.slice(m[0].length).replace(/^[\s*]*(?:[-–—\u2012:.][\s*]*)+/, '').replace(/^[\s*]+/, '');
+    return { key, p, num, rest, hasSep };
   }
 
   function head(line, gevsek) {
@@ -192,12 +199,22 @@
     return h ? h.key : null;
   }
 
-  function son(line) {
+  function son(line, lines = null, idx = -1) {
     const s = line.replace(/^[\s#*]+/, '').replace(/[\s*]+$/, '');
     if (/^\[\^\d+\]:/.test(s)) return true;
     if (!s || s.length > 160) return false;
     if (parseHead(s)) return false;
-    if (/^[a-zçğıöşü]/.test(s) || (!isUpper(s) && (s.endsWith('.') || s.endsWith(')')))) return false;
+    const upp = isUpper(s);
+    if (/^[a-zçğıöşü]/.test(s) || (!upp && (s.endsWith('.') || s.endsWith(')') || s.endsWith(',')))) return false;
+    if (!upp && lines && idx >= 0) {
+      for (let j = idx + 1; j < Math.min(lines.length, idx + 3); j++) {
+        const nx = String(lines[j] || '').trim();
+        if (nx) {
+          if (/^[a-zçğıöşü]/.test(nx)) return false;
+          break;
+        }
+      }
+    }
     return SON_RE.test(norm(s));
   }
 
@@ -209,7 +226,7 @@
     if (/^\*\*.*\*\*(?:\[\^?\d+\])?$/.test(v) && !/[.:;!?]\*\*(?:\[\^?\d+\])?$/.test(v)) return false;
     if (/(?:kitap|kisim|bap|bab|bölüm|fasil|ayirim)[\s0-9ivxlcdm:.\-]*\**$/.test(norm(v))) return false;
     if (/^[IVXLCDM]+\s*[-–—.]\s*[A-ZÇĞİÖŞÜ]/.test(v)) return false;
-    if (/^[A-ZÇĞİÖŞÜ0-9\s\W_]+$/.test(v) && !/[a-zçğıöşü]/.test(v)) return false;
+    if (/[A-ZÇĞİÖŞÜ]/.test(v) && /^[A-ZÇĞİÖŞÜ0-9\s\W_]+$/.test(v) && !/[a-zçğıöşü]/.test(v)) return false;
     if (/^([a-zçğıöşü])\1{0,2}\)\s+[A-ZÇĞİÖŞÜ]/.test(v) && v.length <= 80 && v.split(/\s+/).length <= 9 &&
         !/[.;:!?,]["'”’)]*\s*$/.test(v) &&
         !['ve', 'veya', 'ile', 'da', 'de', 'ya', 'ki', 'ise', 'olarak', 'için'].includes(norm(v.split(/\s+/).pop()))) {
@@ -260,9 +277,9 @@
             yeni = `${m[1]}${m[2] || '.'} ${s2}`;
           }
         }
-        if (yeni === null && s1.length <= 72 &&
+        if (yeni === null && s1.length <= 120 &&
             /^\**(?:(?:[IVXLCDM]+|[A-ZÇĞİÖŞÜ]|\d{1,2}|[a-zçğıöşü])\\?\.\s+|(?:[IVXLCDM]+|\d{1,2}|[A-ZÇĞİÖŞÜ])\s*[-–—]\s+|[A-ZÇĞİÖŞÜ]\)\s*)?[A-ZÇĞİÖŞÜ].*[a-zçğıöşüA-ZÇĞİÖŞÜ0-9\]*]$/.test(s1) &&
-            !s1.startsWith('[') && s1.split(/\s+/).length <= 8 && !parseHead(s1, true) &&
+            !s1.startsWith('[') && s1.split(/\s+/).length <= 18 && !parseHead(s1, true) &&
             /^\**[a-zçğıöşü]/.test(s2) && !/^\**[a-zçğıöşü]\)/.test(s2) && s2.length <= 100) {
           yeni = s1 + ' ' + s2;
         }
@@ -278,7 +295,7 @@
     return o.join('\n');
   }
 
-  const _ONEK = '(?:(?:Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER)[ \\t]+)*';
+  const _ONEK = '(?:(?:Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER|Muvakkat|MUVAKKAT)[ \\t]+)*';
   const _MADDE = '[Mm][Aa][Dd][Dd][Ee]';
   const _BIRIM = 'KİTAP|KISIM|BAP|BAB|BÖLÜM|FASIL|AYIRIM';
   const _OI_CT_SAY = `(?:SAY${TI}L${TI}|NUMARAL${TI})`;
@@ -292,6 +309,9 @@
     ')',
     'gmi'
   );
+  const _OI_GECICI_OCR_RE = /(^[ \t]*(?:#+[ \t]*)?\**)(G)\n(eçici|EÇİCİ)(?![A-Za-zçğıöşüÇĞİÖŞÜ])/gm;
+  const _OI_ONEK_LOOP_RE = /(^[ \t]*(?:#+[ \t]*)?\**)(Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER|Muvakkat|MUVAKKAT)\**[ \t]*\n+[ \t]*\**((?:Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER|Muvakkat|MUVAKKAT|Madde|MADDE)(?![A-Za-zçğıöşüÇĞİÖŞÜ]))/gm;
+  const _OI_EDIT_WRAP_RE = /(İŞLENEMEYEN|EK[ \t]+VE[ \t]+DEĞİŞİKLİK|YÜRÜRLÜĞE[ \t]+GİRİŞ)(?:[ \t]*\n)+[ \t]*(HÜKÜMLER|GETİREN|TARİH)/g;
 
   function prep(md) {
     let t = String(md || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\u00ad/g, '').replace(/[\u0399\u0406]/g, 'I');
@@ -301,22 +321,30 @@
     t = t.replace(/\\[ \t]*(?=\n)/g, '');
     t = t.replace(/\([ \t\n]*(Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)([^()]*)\)/gi,
       (_, a, b) => `(${a}${b.replace(/\s+/g, ' ')})`);
+    t = t.replace(_OI_EDIT_WRAP_RE, '$1 $2');
     t = t.replace(new RegExp(`^[ \\t]*(\\**)([${AL}]+(?:[ \\t]+[${AL}]+){0,2})[ \\t]*\\**[ \\t]*\\n+[ \\t]*\\**(${_BIRIM})(?=[ \\t\\n:.\\-–—*]|$)`, 'gmi'), '$1$2 $3');
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**)(Geçici|GEÇİCİ|Ek|EK|Mükerrer|MÜKERRER)\\**[ \\t]*\\n+[ \\t]*\\**(${_MADDE}\\b)`, 'gm'), '$1$2 $3');
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*/[ \\t]*(?:\\n+[ \\t]*)?([${AL}]+)(?=[ \\t\\n:\\-–—.*]|$)`, 'gm'), '$1/$2');
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?)\\**(?=[ \\t]*\\n+[ \\t]*[-–—:])`, 'gm'), '$1 $2');
+    t = t.replace(_OI_GECICI_OCR_RE, '$1$2$3');
+    for (let k = 0; k < 3; k++) {
+      const nt = t.replace(_OI_ONEK_LOOP_RE, '$1$2 $3');
+      if (nt === t) break;
+      t = nt;
+    }
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*/[ \\t]*(?:\\n+[ \\t]*)?([${AL}]+)(?=[ \\t\\n:\\-–—\\u2012.*]|$)`, 'gm'), '$1/$2');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?)\\**(?=(?:[ \\t]*\\n+[ \\t]*\\[\\^?\\d+\\])*[ \\t]*\\n+[ \\t]*[-–—\\u2012:])`, 'gm'), '$1 $2');
     t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*\\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı))`, 'gmi'), '$1 $2');
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*[-–—:.*])`, 'gm'), '$1 $2');
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*\\n+[ \\t]*(\\/[${AL}]+)(?:[ \\t]*\\n+[ \\t]*([-–—:]+))?`, 'gm'),
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}\\**)(?:[ \\t]*\\n)+[ \\t]*\\**(\\d+(?:\\/[${AL}]+)?[ \\t]*[-–—\\u2012:.*])`, 'gm'), '$1 $2');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+)[ \\t]*\\n+[ \\t]*(\\/[${AL}]+)(?:[ \\t]*\\n+[ \\t]*([-–—\\u2012:]+))?`, 'gm'),
       (_, a, b, c) => `${a}${b} ${c || ''}`);
-    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+(?:\\/[${AL}]+)?)[ \\t]*\\n+[ \\t]*([-–—:])`, 'gm'), '$1 $2');
-    t = t.replace(new RegExp(`^([^\\n]+)((?:[ \\t]*\\n+[ \\t]*\\[\\^?\\d+\\])+)[ \\t]*(?=(?:[ \\t]*\\n)+[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t:\\-–—]+\\d+)`, 'gm'),
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t]+\\d+(?:\\/[${AL}]+)?)[ \\t]*\\n+[ \\t]*([-–—\\u2012:])`, 'gm'), '$1 $2');
+    t = t.replace(new RegExp(`(^[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}(?:Madde|MADDE)[ \\t]+\\d+(?:\\/[${AL}]+)?)((?:[ \\t]*\\n+[ \\t]*\\[\\^?\\d+\\])+)[ \\t]*\\n+[ \\t]*([-–—\\u2012:])`, 'gm'),
+      (_, a, fns, dash) => `${a} ${dash} ${fns.replace(/\s+/g, ' ').trim()}`);
+    t = t.replace(new RegExp(`^([^\\n]+)((?:[ \\t]*\\n+[ \\t]*\\[\\^?\\d+\\])+)[ \\t]*(?=(?:[ \\t]*\\n)+[ \\t]*(?:#+[ \\t]*)?\\**${_ONEK}${_MADDE}[ \\t:\\-–—\\u2012]+\\d+)`, 'gm'),
       (_, a, b) => a + b.replace(/\s+/g, ' '));
-    t = t.replace(new RegExp(`^([ \\t]*(?:[IVXLCDM]+|\\d+|[A-ZÇĞİÖŞÜ])[.)\\-–—][^\\n:]+:)[ \\t]+((?:(?:Geçici|GEÇİCİ|Ek|EK)[ \\t]+)?${_MADDE}[ \\t]+\\d+)`, 'gm'), '$1\n\n$2');
+    t = t.replace(new RegExp(`^([ \\t]*(?:[IVXLCDM]+|\\d+|[A-ZÇĞİÖŞÜ])[.)\\-–—][^\\n:]+:)[ \\t]+((?:(?:Geçici|GEÇİCİ|Ek|EK|Muvakkat|MUVAKKAT)[ \\t]+)?${_MADDE}[ \\t]+\\d+)`, 'gm'), '$1\n\n$2');
     const ln = t.split('\n');
     let kes = ln.length;
     for (let x = 0; x < ln.length; x++) {
-      if (son(ln[x])) { kes = x; break; }
+      if (son(ln[x], ln, x)) { kes = x; break; }
     }
     const bas = baslikBirlestir(ln.slice(0, kes).join('\n'));
     return kes < ln.length ? bas + '\n' + ln.slice(kes).join('\n') : bas;
@@ -512,6 +540,8 @@
 
   function paras(satirlar) {
     let t = satirlar.join('\n');
+    t = t.replace(/(\S)[ \t]*\n+[ \t]*([.,;:!?)\]])(?!\.)/g, '$1$2');
+    t = t.replace(/\([ \t]*\n+[ \t]*(\S)/g, '($1');
     t = t.replace(/(^|[ \t])([A-ZÇĞİÖŞÜa-zçğıöşü])\n([a-zçğıöşü]{2,})/gm, '$1$2$3');
     t = t.replace(/(^|[ \t])ve\nya(?=[ \t\n.,;:!?]|$)/gm, '$1veya');
     t = t.replace(/(^|[ \t])\(\n(\d{1,2}\))/gm, '$1($2');
@@ -734,7 +764,7 @@
   );
   const _CT_EK_RE = new RegExp(
     `^\\**(?:[#]+\\s*)?` +
-    `(?<no>[Ee][Kk]\\s*[-–—]?\\s*(?:\\d{1,2}|[IVXLCDMivxlcdm]{1,5})?)` +
+    `(?<no>[Ee][Kk](?:\\s*[-–—]?\\s*\\d{1,2}|(?:\\s*[-–—]\\s*|\\s+)[IVXLCDMivxlcdm]{1,5})?)` +
     `(?:\\s+${_T_SAY})?` +
     `(?:\\s+(?<tur>${_T_TUR}))?` +
     `(?:[\\s*]*\\[\\^?\\d+\\])*` +
@@ -2073,7 +2103,7 @@
     const L = t.split('\n');
     let end = L.length;
     for (let i = 0; i < L.length; i++) {
-      if (son(L[i])) {
+      if (son(L[i], L, i)) {
         end = i;
         while (end > 0 && !L[end - 1].trim()) end--;
         if (end > 0 && /^\d{1,5}$/.test(L[end - 1].trim())) end--;
@@ -2083,157 +2113,337 @@
     const { fn, fnStart } = fnParse(L, end);
     if (fnStart !== null && fnStart < end) end = fnStart;
 
-    const zorunlu = baslikSatirlari(L, end);
+    const _splitBlocks = (sliceLines) => {
+      const blocks = [];
+      let curBlk = [];
+      for (const ln of sliceLines) {
+        if (!ln.trim()) {
+          if (curBlk.length) {
+            if (blocks.length && curBlk.every((x) => FN_REF_ONLY.test(x))) blocks[blocks.length - 1].push(...curBlk);
+            else blocks.push(curBlk);
+            curBlk = [];
+          }
+        } else {
+          curBlk.push(ln);
+        }
+      }
+      if (curBlk.length) {
+        if (blocks.length && curBlk.every((x) => FN_REF_ONLY.test(x))) blocks[blocks.length - 1].push(...curBlk);
+        else blocks.push(curBlk);
+      }
+      return blocks;
+    };
+
+    const _isStructHeading = (cleaned, rawJoined) => {
+      if (!cleaned) return false;
+      const nc = norm(cleaned);
+      if (cleaned.length < 85 && BIRIM_RE.test(nc)) return true;
+      if (cleaned.length < 110 && BIRIM_ETIKETLI.test(nc)) return true;
+      if (/^(?:ek|geçici|mükerrer|muvakkat)\s+maddeler?\s*:?$/.test(nc)) return true;
+      if (cleaned.length < 160 && outlineMatch(cleaned)) return true;
+      if (/^#+\s/.test(rawJoined.trim())) return true;
+      if (isUpper(cleaned) && (cleaned.match(/[A-ZÇĞİÖŞÜ]/g) || []).length >= 2 && cleaned.length <= 120 &&
+          !TARIH_BAS_RE.test(cleaned) && !META_RE.test(cleaned) && !cetvelBasligiCozHam(cleaned)) return true;
+      return false;
+    };
+
+    const _canPeelHeading = (blk) => {
+      const rawJoined = blk.map((x) => x.trim()).join(' ');
+      const cleaned = clean(rawJoined);
+      if (!cleaned) return /başl[ıi]k|başl[ıi][ğg][ıi]/i.test(rawJoined);
+      if (blk.length > 4 || cleaned.length > 220 || META_RE.test(cleaned) || /^\d+$/.test(cleaned)) return false;
+      if (!/[A-Za-zçğıöşüÇĞİÖŞÜ]/.test(cleaned)) return false;
+      if (/^[a-zçğıöşü]/.test(cleaned)) {
+        const words = cleaned.split(/\s+/);
+        const lastW = norm(words[words.length - 1]);
+        const isSub = /^([a-zçğıöşü])\1{0,2}\)\s+[A-ZÇĞİÖŞÜ]/.test(cleaned) &&
+          cleaned.length <= 80 && words.length <= 9 &&
+          !/[.;:!?,]["'”’)]*\s*$/.test(cleaned) &&
+          !['ve', 'veya', 'ile', 'da', 'de', 'ya', 'ki', 'ise', 'olarak', 'için'].includes(lastW);
+        if (!isSub) return false;
+      }
+      if (/^\(\d+\)|^-\s|^[a-zçğıöşü0-9]{1,3}\)\s+[a-zçğıöşü0-9]|^[A-ZÇĞİÖŞÜ]\)\s+[a-zçğıöşü]/.test(cleaned)) return false;
+      if (/^[\[\(]/.test(cleaned) && !/^\((?:Başlığı|Değişik\s+başlık)/i.test(rawJoined)) return false;
+      if (/[.;!?,]["'”’)]*$/.test(cleaned)) return false;
+      const nc = norm(cleaned);
+      if (cleaned.endsWith(':')) {
+        const bodyBefore = nc.slice(0, -1).trim();
+        if (cleaned.length > 95 || TURKCE_YUKLEM_SON.test(bodyBefore) || /[a-zçğıöşü]{4,}\.\s+/.test(cleaned)) return false;
+      }
+      if (/[a-zçğıöşü]{3,}\.\s+[A-ZÇĞİÖŞÜ]/.test(cleaned)) return false;
+      if (TURKCE_YUKLEM_SON.test(nc)) return false;
+      if (!_isStructHeading(cleaned, rawJoined) && /(?:^|\s)(?:ve|veya|ile|da|de|ya|ki|ise|olarak|için|üzere)$/.test(nc)) return false;
+      if (cleaned.length <= 85 && nc !== 'ek' && !editoryalBaslikMi(cleaned) && cetvelBasligiCozHam(cleaned)) return false;
+      return true;
+    };
+
+    const _peelBlocks = (sliceLines) => {
+      const blocks = _splitBlocks(sliceLines);
+      let firstCetvelBidx = null;
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const rj = blocks[bi].map((x) => x.trim()).join(' ');
+        const cl = clean(rj);
+        if (cl && cl.length <= 85 && !/[.,;]$/.test(cl) && norm(cl) !== 'ek' && !editoryalBaslikMi(cl) && cetvelBasligiCozHam(cl)) {
+          firstCetvelBidx = bi;
+          break;
+        }
+      }
+      const peeled = [];
+      let splitIdx = blocks.length;
+      for (let bi = blocks.length - 1; bi >= 0; bi--) {
+        if (firstCetvelBidx !== null && bi <= firstCetvelBidx) break;
+        const blk = blocks[bi];
+        if (!_canPeelHeading(blk)) break;
+        const rj = blk.map((x) => x.trim()).join(' ');
+        const cl = clean(rj);
+        if (peeled.length === 0 || _isStructHeading(cl, rj)) {
+          peeled.push(blk);
+          splitIdx = bi;
+        } else {
+          let hasStructAbove = false;
+          for (let up = bi - 1; up >= Math.max(0, bi - 2); up--) {
+            if (firstCetvelBidx !== null && up <= firstCetvelBidx) break;
+            if (!_canPeelHeading(blocks[up])) break;
+            const urj = blocks[up].map((x) => x.trim()).join(' ');
+            if (_isStructHeading(clean(urj), urj)) { hasStructAbove = true; break; }
+          }
+          if (hasStructAbove) {
+            peeled.push(blk);
+            splitIdx = bi;
+          } else {
+            break;
+          }
+        }
+      }
+      peeled.reverse();
+      return { bodyBlocks: blocks.slice(0, splitIdx), peeledBlocks: peeled };
+    };
+
+    const _blocksToLines = (blocks) => {
+      const out = [];
+      blocks.forEach((blk, idx) => {
+        if (idx > 0) out.push('');
+        out.push(...blk);
+      });
+      return out;
+    };
+
+    // Pass 1: validated article head locations
+    const heads = [];
+    const seenRawKeys = new Set();
+    let inCetvel = false;
+    const _nearNonEmpty = (idx, dir, limit) => {
+      for (let step = 1; step <= limit; step++) {
+        const j = idx + dir * step;
+        if (j < 0 || j >= end) break;
+        const st = L[j].trim();
+        if (st) return st;
+      }
+      return '';
+    };
+    const _AMEND_PREV_RE = /(?:değiştirilmiştir|eklenmiştir|düzenlenmiştir|aşağıdaki\s+gibidir)[.:]?$|şekilde:$/;
+
+    for (let i = 0; i < end; i++) {
+      const l = L[i];
+      const s = l.trim();
+      if (!s) continue;
+      const sClean = temizlePara(s);
+      if (inCetvel) {
+        if (BIRIM_RE.test(norm(sClean)) || /^(?:ek|geçici|mükerrer|muvakkat)\s+maddeler?\s*:?$/.test(norm(sClean))) {
+          inCetvel = false;
+        }
+      }
+      const h = parseHead(l);
+      if (h) {
+        const prevS = _nearNonEmpty(i, -1, 2);
+        const nextS = _nearNonEmpty(i, 1, 3);
+        // Rule A: parenthetical split guard (e.g. CMK 253 "suçunda (\nmadde 125\n)")
+        if (prevS && (prevS.match(/\(/g) || []).length > (prevS.match(/\)/g) || []).length && nextS.startsWith(')')) {
+          continue;
+        }
+        // Rule B: bare "Madde N" cell guard (e.g. Law 3520 lists, 4734 threshold table)
+        if (!h.hasSep) {
+          if (inCetvel) continue;
+          if (nextS && (TARIH_BAS_RE.test(nextS) || /^[\d.,\s%-]+$/.test(nextS) || nextS.startsWith(')'))) continue;
+        }
+        // Rule C: quoted amending article guard (e.g. 4708, 5228, 4629)
+        if (seenRawKeys.has(h.key)) {
+          const prev4 = _nearNonEmpty(i, -1, 4);
+          if (prev4 && (_AMEND_PREV_RE.test(norm(prev4)) || ((prev4.match(/"/g) || []).length % 2 === 1))) {
+            continue;
+          }
+        }
+        heads.push({ i, h });
+        seenRawKeys.add(h.key);
+        inCetvel = false;
+        continue;
+      }
+      if (heads.length && !inCetvel && sClean.length <= 85 && !/[.,;]$/.test(sClean) && norm(sClean) !== 'ek' && !editoryalBaslikMi(sClean) && cetvelBasligiCozHam(sClean)) {
+        inCetvel = true;
+      }
+    }
+
+    // Pass 2: Backwards Block-Level Heading Peeling + strict conservation
     const arts = [];
     const seen = new Set();
     const nodes = [];
     const stack = {};
-    const pre = [];
-    let pend = [];
-    let cur = null;
-    let curInArts = false;
     const genelFns = new Set();
-    let inCetvel = false;
-    const atilanCurlar = [];
+    const pre = [];
     const curSec = () => Object.keys(stack).sort((a, b) => +a - +b).map((k) => stack[k].txt);
 
-    const flushPend = () => {
-      if (pend.length) {
-        (cur ? cur.lines : pre).push(...pend);
-        pend = [];
+    const _consumePeeled = (peeledBlocks, prevArt, isBeforeFirst) => {
+      let node = null, buf = [], sonAnahat = null;
+      const kapatBuf = (hedef) => {
+        for (const [rawX, it, fns_] of buf) {
+          if (hedef) hedef.txt += (hedef.txt.includes(': ') ? ' ' : ': ') + it;
+          else if (prevArt) prevArt.lines.push(rawX);
+          else if (isBeforeFirst && fns_.length) fns_.forEach((f) => genelFns.add(f));
+        }
+        buf = [];
+      };
+      const yeniDugum = (lv, it, anahat, fns_) => {
+        kapatBuf(node);
+        node = { t: 'H', lvl: lv, txt: it };
+        if (anahat && fns_ && fns_.length) node._fns = [...fns_];
+        nodes.push(node);
+        for (const k of Object.keys(stack)) if (+k >= lv) delete stack[k];
+        stack[lv] = node;
+        sonAnahat = anahat ? node : null;
+      };
+      for (const blk of peeledBlocks) {
+        const rawX = blk.map((x) => x.trim()).join(' ');
+        const it = clean(rawX);
+        const fns_ = (rawX.match(/\[\^?(\d+)\]/g) || []).map((n) => String(parseInt(n.replace(/\D/g, ''), 10)));
+        if (!it || META_RE.test(it)) {
+          if (!arts.length && fns_.length) fns_.forEach((f) => genelFns.add(f));
+          continue;
+        }
+        let b = it.length < 85 ? norm(it).match(BIRIM_RE) : null;
+        if (!b && it.length < 110) b = norm(it).match(BIRIM_ETIKETLI);
+        const om = it.length < 160 ? outlineMatch(it) : null;
+        if (b) yeniDugum(birimSeviye(b[1]), it, false);
+        else if (/^(?:ek|geçici|mükerrer|muvakkat)\s+maddeler?\s*:?$/.test(norm(it))) {
+          for (const k of Object.keys(stack)) delete stack[k];
+          yeniDugum(1, it, false);
+        } else if (om) yeniDugum(outlineSeviye(om[0]), it, true, fns_);
+        else { buf.push([rawX, it, fns_]); sonAnahat = null; }
       }
+      let title = '', titleFns = [];
+      if (buf.length) {
+        const popped = buf.pop();
+        title = popped[1];
+        titleFns = popped[2];
+      }
+      kapatBuf(node);
+      if (!title && sonAnahat && node === sonAnahat) {
+        const om = outlineMatch(sonAnahat.txt);
+        title = om ? sonAnahat.txt.slice(om[1]).trim() : sonAnahat.txt;
+        titleFns = sonAnahat._fns || [];
+        const ni = nodes.indexOf(sonAnahat);
+        if (ni >= 0) nodes.splice(ni, 1);
+        for (const k of Object.keys(stack)) if (stack[k] === sonAnahat) delete stack[k];
+      }
+      if (sonAnahat) delete sonAnahat._fns;
+      return { title, titleFns };
     };
 
-    for (let i = 0; i < end; i++) {
-      const l = L[i];
-      const h = parseHead(l);
-      if (h) {
-        inCetvel = false;
-        if (cur && !curInArts && cur.lines.some((x) => x.trim())) atilanCurlar.push([cur, curSec()]);
-        const rawItems = [];
-        for (const x of pend) {
-          if (!x.trim()) continue;
-          if (FN_REF_ONLY.test(x) && rawItems.length) rawItems[rawItems.length - 1] += ' ' + x.trim();
-          else rawItems.push(x);
+    if (heads.length) {
+      const preSlice = L.slice(0, heads[0].i);
+      const { bodyBlocks: preBodyBlocks, peeledBlocks: prePeeled } = _peelBlocks(preSlice);
+      pre.push(..._blocksToLines(preBodyBlocks));
+      for (const x of pre) {
+        const ms = x.match(/\[\^?(\d+)\]/g);
+        if (ms) ms.forEach((n) => genelFns.add(String(parseInt(n.replace(/\D/g, ''), 10))));
+      }
+      let nextTitleInfo = _consumePeeled(prePeeled, null, true);
+
+      for (let hi = 0; hi < heads.length; hi++) {
+        const { h } = heads[hi];
+        const baseKey = h.key;
+        const baseLabel = (h.p ? h.p.split(/\s+/).filter(Boolean).map((x) => ({ 'geçici': 'Geçici', 'ek': 'Ek', 'mükerrer': 'Mükerrer', 'muvakkat': 'Muvakkat' }[x] || '')).join(' ') + ' ' : '') + 'Madde ' + numEtiket(h.num);
+        let key = baseKey;
+        let label = baseLabel;
+        if (seen.has(baseKey)) {
+          let dupN = 2;
+          while (seen.has(`${baseKey}_${dupN}`)) dupN++;
+          key = `${baseKey}_${dupN}`;
+          label = `${baseLabel} (${dupN})`;
         }
-        const items = rawItems.map((x) => [
-          clean(x),
-          (x.match(/\[\^?(\d+)\]/g) || []).map((n) => String(parseInt(n.replace(/\D/g, ''), 10))),
-        ]);
-        pend = [];
-        let node = null, buf = [], sonAnahat = null;
-
-        const kapatBuf = (hedef) => {
-          for (const [it, fns_] of buf) {
-            if (hedef) hedef.txt += (hedef.txt.includes(': ') ? ' ' : ': ') + it;
-            else if (!arts.length && fns_.length) fns_.forEach((f) => genelFns.add(f));
-          }
-          buf = [];
-        };
-        const yeniDugum = (lv, it, anahat, fns_) => {
-          kapatBuf(node);
-          node = { t: 'H', lvl: lv, txt: it };
-          if (anahat && fns_ && fns_.length) node._fns = [...fns_];
-          nodes.push(node);
-          for (const k of Object.keys(stack)) if (+k >= lv) delete stack[k];
-          stack[lv] = node;
-          sonAnahat = anahat ? node : null;
-        };
-
-        for (const [it, fns_] of items) {
-          if (!it || META_RE.test(it)) {
-            if (!arts.length && fns_.length) fns_.forEach((f) => genelFns.add(f));
-            continue;
-          }
-          let b = it.length < 85 ? norm(it).match(BIRIM_RE) : null;
-          if (!b && it.length < 110) b = norm(it).match(BIRIM_ETIKETLI);
-          const om = it.length < 160 ? outlineMatch(it) : null;
-          if (b) yeniDugum(birimSeviye(b[1]), it, false);
-          else if (/^(?:ek|geçici|mükerrer)\s+maddeler?\s*:?$/.test(norm(it))) {
-            for (const k of Object.keys(stack)) delete stack[k];
-            yeniDugum(1, it, false);
-          } else if (om) yeniDugum(outlineSeviye(om[0]), it, true, fns_);
-          else { buf.push([it, fns_]); sonAnahat = null; }
-        }
-
-        let title = '', titleFns = [];
-        if (buf.length) [title, titleFns] = buf.pop();
-        kapatBuf(node);
-        if (!title && sonAnahat && node === sonAnahat) {
-          const om = outlineMatch(sonAnahat.txt);
-          title = om ? sonAnahat.txt.slice(om[1]).trim() : sonAnahat.txt;
-          titleFns = sonAnahat._fns || [];
-          const ni = nodes.indexOf(sonAnahat);
-          if (ni >= 0) nodes.splice(ni, 1);
-          for (const k of Object.keys(stack)) if (stack[k] === sonAnahat) delete stack[k];
-        }
-        if (sonAnahat) delete sonAnahat._fns;
-
+        seen.add(key);
         const sec = curSec();
-        const art = { k: h.key, title, titleFns: [...new Set(titleFns)], sec, lines: [], paras: [], fns: [], sondeg: '', cetvel: false, tabloBloklar: null };
-        if (seen.has(h.key)) {
-          cur = art; curInArts = false; // yinelenen madde: at
-          if (h.rest) cur.lines.push(h.rest);
-          continue;
-        }
-        seen.add(h.key);
+        const art = {
+          k: key, label, title: nextTitleInfo.title,
+          titleFns: [...new Set(nextTitleInfo.titleFns)], sec,
+          lines: [], paras: [], fns: [], sondeg: '', cetvel: false, tabloBloklar: null,
+        };
+        if (h.rest) art.lines.push(h.rest);
         arts.push(art);
-        nodes.push({ t: 'M', key: h.key });
-        cur = art; curInArts = true;
-        if (h.rest) cur.lines.push(h.rest);
-        continue;
-      }
+        nodes.push({ t: 'M', key });
 
-      const s = l.trim();
-      if (!s) {
-        if (pend.length) pend.push('');
-        else if (cur) cur.lines.push('');
-        else pre.push('');
-        continue;
-      }
-      if (FN_REF_ONLY.test(l)) {
-        if (pend.some((x) => x.trim())) pend.push(l);
-        else if (cur) {
-          while (cur.lines.length && !cur.lines[cur.lines.length - 1].trim()) cur.lines.pop();
-          cur.lines.push(l);
-        } else pre.push(l);
-        continue;
-      }
-      const sClean = temizlePara(s);
-      if (inCetvel) {
-        if (BIRIM_RE.test(norm(sClean)) || /^(?:ek|geçici|mükerrer)\s+maddeler?\s*:?$/.test(norm(sClean))) {
-          inCetvel = false;
+        const sliceStart = heads[hi].i + 1;
+        const sliceEnd = hi + 1 < heads.length ? heads[hi + 1].i : end;
+        const slice = L.slice(sliceStart, sliceEnd);
+        if (hi + 1 < heads.length) {
+          const { bodyBlocks, peeledBlocks } = _peelBlocks(slice);
+          if (bodyBlocks.length) {
+            if (art.lines.length) art.lines.push('');
+            art.lines.push(..._blocksToLines(bodyBlocks));
+          }
+          nextTitleInfo = _consumePeeled(peeledBlocks, art, false);
         } else {
-          (cur ? cur.lines : pre).push(l);
+          const blocks = _splitBlocks(slice);
+          while (blocks.length && blocks[blocks.length - 1].length === 1 && BIRIM_RE.test(norm(blocks[blocks.length - 1][0].trim()))) {
+            blocks.pop();
+          }
+          if (blocks.length) {
+            if (art.lines.length) art.lines.push('');
+            art.lines.push(..._blocksToLines(blocks));
+          }
+        }
+      }
+    } else {
+      pre.push(...L.slice(0, end));
+    }
+
+    // Giriş metni (örn. Anayasa Başlangıç) — blok düzeyinde filtrele ki sarılmış satırlar ve dipnotlar kaybolmasın
+    let girisStarted = false, sawBaslangic = false;
+    const girisTitleFns = [], girisBlocks = [];
+    for (const blk of _splitBlocks(pre)) {
+      const joined = blk.map((x) => x.trim()).join(' ').trim();
+      if (!joined) continue;
+      const blkFns = (joined.match(/\[\^?(\d+)\]/g) || []).map((n) => String(parseInt(n.replace(/\D/g, ''), 10)));
+      if (!girisStarted) {
+        const cleaned = clean(joined);
+        if (/^(?:başlangiç|giriş)$/.test(norm(cleaned))) {
+          girisTitleFns.push(...blkFns);
+          sawBaslangic = true;
           continue;
         }
-      } else if (cur && sClean.length <= 85 && !/[.,;]$/.test(sClean) && norm(sClean) !== 'ek' && !editoryalBaslikMi(sClean) && cetvelBasligiCozHam(sClean)) {
-        inCetvel = true;
-        flushPend();
-        cur.lines.push(l);
-        continue;
-      }
-      if (!zorunlu.has(i) && bodyLine(l)) {
-        flushPend();
-        (cur ? cur.lines : pre).push(l);
+        if (sawBaslangic && FN_ONLY_BLK.test(joined)) {
+          girisTitleFns.push(...blkFns);
+          continue;
+        }
+        if (/^(?:#|>|---+$)/.test(joined) ||
+            META_RE.test(joined) ||
+            (joined.length < 160 && blk.some((x) => META_RE.test(x.trim()))) ||
+            /^[:\d\s.\-/()]+$/.test(joined) ||
+            FN_ONLY_BLK.test(joined) ||
+            !/[a-zçğıöşü]/.test(joined) ||
+            !bodyLine(joined)) {
+          continue;
+        }
+        girisStarted = true;
+        girisBlocks.push(blk);
       } else {
-        pend.push(l);
+        if (/^\d{1,5}$/.test(joined) || (joined.length < 120 && META_RE.test(joined))) continue;
+        girisBlocks.push(blk);
       }
     }
-
-    if (cur) {
-      for (const x of pend) if (!BIRIM_RE.test(norm(x.trim()))) cur.lines.push(x);
-    }
-    for (const x of pre) {
-      const ms = x.match(/\[\^?(\d+)\]/g);
-      if (ms) ms.forEach((n) => genelFns.add(String(parseInt(n.replace(/\D/g, ''), 10))));
-    }
-    // Giriş metni (örn. Anayasa Başlangıç)
-    const preBody = pre.filter((x) => x.trim() && !META_RE.test(x) && bodyLine(x));
-    if (preBody.reduce((a, b) => a + b.length, 0) > 400 && arts.length) {
+    if (girisBlocks.reduce((acc, b) => acc + b.join(' ').length, 0) > 400 && arts.length) {
       const g = {
-        k: 'giris', title: 'Başlangıç', titleFns: [], sec: [],
-        lines: pre.filter((x) => !x.trim() || (bodyLine(x) && !META_RE.test(x))),
+        k: 'giris', title: 'Başlangıç', titleFns: [...new Set(girisTitleFns)], sec: [],
+        lines: _blocksToLines(girisBlocks),
         paras: [], fns: [], sondeg: '', cetvel: false, tabloBloklar: null,
       };
       arts.unshift(g);
@@ -2242,15 +2452,8 @@
 
     // P2 (son madde / bölüm içi müstakil cetveller) ve P3/P4 (son..fnStart arası cetveller)
     const cetvelParcalari = [];
-    let p2Hedef = null;
-    if (arts.length) {
-      const sonM = arts[arts.length - 1];
-      p2Hedef = (cur && cur.lines.length > sonM.lines.length) ? cur : sonM;
-      if (cur && cur !== p2Hedef && !curInArts && cur.lines.some((x) => x.trim())) {
-        atilanCurlar.push([cur, curSec()]);
-      }
-    }
-    const midHedefler = arts.filter((a) => a !== p2Hedef).map((a) => [a, a.sec]).concat(atilanCurlar);
+    const p2Hedef = arts.length ? arts[arts.length - 1] : null;
+    const midHedefler = arts.filter((a) => a !== p2Hedef).map((a) => [a, a.sec]);
     for (const [midM, ownPath] of midHedefler) {
       if (!midM.lines.some((x) => { const tx = x.trim(); return tx && tx.length <= 95 && cetvelBasligiCozHam(temizlePara(tx)); })) continue;
       const p2Mid = p2CetvelleriAyir(midM.lines);
@@ -2411,10 +2614,13 @@
     if (ctExt) return _CT_ETIKET_AD[ctExt[1]] + ' ' + numEtiket(ctExt[2]);
     const ctOwn = s.match(/^(cetvel|liste|tarife|tablo|cizelge|c)(.+)$/);
     if (ctOwn) return _CT_ETIKET_AD[ctOwn[1]] + ' ' + numEtiket(ctOwn[2]);
-    const m = s.match(/^((?:gecici|ek|mukerrer)*)(.*)$/);
-    if (!m) return 'Madde ' + s;
+    const dupM = s.match(/^(.+?)_(\d+)$/);
+    const core = dupM ? dupM[1] : s;
+    const dupSuf = dupM ? ` (${dupM[2]})` : '';
+    const m = core.match(/^((?:gecici|ek|mukerrer)*)(.*)$/);
+    if (!m) return 'Madde ' + core + dupSuf;
     const on = m[1].replace(/gecici/g, 'Geçici ').replace(/ek/g, 'Ek ').replace(/mukerrer/g, 'Mükerrer ');
-    return on + 'Madde ' + numEtiket(m[2]);
+    return on + 'Madde ' + numEtiket(m[2]) + dupSuf;
   };
 
   const _CT_KEY_CMD_RE = new RegExp(
@@ -2453,14 +2659,14 @@
     let s = norm(ham).replace(/\s+/g, '').replace(/geci\u0307ci/g, 'geçici');
     let onek = '', pos = 0;
     while (true) {
-      const m = s.slice(pos).match(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer)(?:[./:-]+|(?=\d|ek|geçici|gecici|mükerrer|mukerrer))/);
+      const m = s.slice(pos).match(/^(ek|e|geçici|gecici|g|mükerrer|mukerrer|muvakkat)(?:[./:-]+|(?=\d|ek|geçici|gecici|mükerrer|mukerrer|muvakkat))/);
       if (!m) break;
-      onek += ({ e: 'ek', ek: 'ek', g: 'gecici', 'geçici': 'gecici', gecici: 'gecici' }[m[1]] || 'mukerrer');
-      const sepM = s.slice(pos).match(/^(?:ek|e|geçici|gecici|g|mükerrer|mukerrer)[./:-]+/);
+      onek += ({ e: 'ek', ek: 'ek', g: 'gecici', 'geçici': 'gecici', gecici: 'gecici', muvakkat: 'gecici' }[m[1]] || 'mukerrer');
+      const sepM = s.slice(pos).match(/^(?:ek|e|geçici|gecici|g|mükerrer|mukerrer|muvakkat)[./:-]+/);
       pos += sepM ? sepM[0].length : m[1].length;
     }
     const tail = (trOrig.length === s.length ? trOrig : s).slice(pos);
-    return /^\d+(?:\/[a-zçğıöşü]+)?$/.test(tail) ? onek + tail : null;
+    return /^\d+(?:\/[a-zçğıöşü]+)?(?:_\d+)?$/.test(tail) ? onek + tail : null;
   };
 
   function kanunAnahtarCoz(law, key) {
@@ -3146,7 +3352,50 @@
     return out;
   }
 
-  function _computeHlLayers(text, uh) {
+  function _nthIndexOf(hay, needle, n) {
+    if (!needle) return -1;
+    let pos = -1;
+    const occ = Math.max(0, n | 0);
+    for (let k = 0; k <= occ; k++) {
+      pos = hay.indexOf(needle, pos + 1);
+      if (pos < 0) return -1;
+    }
+    return pos;
+  }
+
+  function _buildFnSupView(text) {
+    const out = [];
+    const mapStart = [];
+    const mapEnd = [];
+    const re = /[ \t]*\[\^?(\d+)\]/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      for (let i = last; i < m.index; i++) {
+        out.push(text[i]);
+        mapStart.push(i);
+        mapEnd.push(i + 1);
+      }
+      const sup = toSup(parseInt(m[1], 10));
+      for (let j = 0; j < sup.length; j++) {
+        out.push(sup[j]);
+        mapStart.push(m.index);
+        mapEnd.push(m.index + m[0].length);
+      }
+      last = m.index + m[0].length;
+    }
+    for (let i = last; i < text.length; i++) {
+      out.push(text[i]);
+      mapStart.push(i);
+      mapEnd.push(i + 1);
+    }
+    return { str: out.join(''), mapStart, mapEnd };
+  }
+
+  function _normFnNeedle(s) {
+    return norm(String(s || '').replace(/[ \t]*\[\^?(\d+)\]/g, (_, d) => toSup(parseInt(d, 10))));
+  }
+
+  function _applyHlItemsToText(text, uh) {
     const len = text.length;
     const bg = new Array(len).fill('');
     const bold = new Array(len).fill(false);
@@ -3155,25 +3404,91 @@
     if (!items.length || !len) return { bg, bold, ital };
     const n = norm(text);
     if (n.length !== len) return { bg, bold, ital };
-    for (const h of items) {
-      const segs = h.m.includes('\n')
-        ? h.m.split(/\r?\n+/).map((x) => x.trim()).filter(Boolean)
-        : [h.m.trim()].filter(Boolean);
-      for (const seg of segs) {
-        const x = norm(seg);
-        if (!x) continue;
-        let idx = n.indexOf(x);
-        while (idx >= 0) {
-          for (let i = idx; i < idx + x.length; i++) {
-            if (h.r) bg[i] = 'u' + h.r;
-            if (h.b) bold[i] = true;
-            if (h.it) ital[i] = true;
+    let fnView = null;
+    let fnNorm = '';
+    const ensureFnView = () => {
+      if (fnView === null) {
+        fnView = _buildFnSupView(text);
+        fnNorm = norm(fnView.str);
+        if (fnNorm.length !== fnView.str.length) fnNorm = '';
+      }
+    };
+    const paintRange = (a, b, h) => {
+      const s0 = Math.max(0, a);
+      const e0 = Math.min(len, b);
+      for (let i = s0; i < e0; i++) {
+        if (h.r) bg[i] = 'u' + h.r;
+        if (h.b) bold[i] = true;
+        if (h.it) ital[i] = true;
+      }
+    };
+    const findSpan = (rawNeedle, occ, startFrom = 0) => {
+      if (!rawNeedle) return null;
+      const hay = startFrom > 0 ? n.slice(startFrom) : n;
+      const nNeedle = norm(rawNeedle);
+      let idx = _nthIndexOf(hay, nNeedle, occ);
+      if (idx >= 0) return [startFrom + idx, startFrom + idx + nNeedle.length];
+      ensureFnView();
+      if (fnNorm) {
+        const fnNeedle = _normFnNeedle(rawNeedle);
+        const fnStart = startFrom > 0 ? fnView.mapStart.findIndex((o) => o >= startFrom) : 0;
+        if (fnNeedle && fnStart >= 0) {
+          idx = _nthIndexOf(fnStart > 0 ? fnNorm.slice(fnStart) : fnNorm, fnNeedle, occ);
+          if (idx >= 0) {
+            const p0 = fnStart + idx;
+            const p1 = p0 + fnNeedle.length - 1;
+            if (p1 < fnView.mapEnd.length) return [fnView.mapStart[p0], fnView.mapEnd[p1]];
           }
-          idx = n.indexOf(x, idx + x.length);
         }
+      }
+      return null;
+    };
+
+    for (const h of items) {
+      const rawM = String(h.m || '');
+      if (!rawM) continue;
+      let sp = findSpan(rawM, h.n || 0);
+      if (!sp && rawM !== rawM.trim()) sp = findSpan(rawM.trim(), h.n || 0);
+      if (sp) {
+        paintRange(sp[0], sp[1], h);
+        continue;
+      }
+      if (rawM.includes('\n')) {
+        const segs = rawM.split(/\r?\n+/).map((x) => x.trim()).filter(Boolean);
+        let cursor = 0;
+        let firstOk = true;
+        for (let si = 0; si < segs.length; si++) {
+          const occ = si === 0 ? (h.n || 0) : 0;
+          const spSeg = findSpan(segs[si], occ, si === 0 ? 0 : cursor);
+          if (spSeg) {
+            paintRange(spSeg[0], spSeg[1], h);
+            cursor = spSeg[1];
+          } else if (si === 0) {
+            firstOk = false;
+            break;
+          }
+        }
+        void firstOk;
       }
     }
     return { bg, bold, ital };
+  }
+
+  function computeArticleHlLayers(art, uh) {
+    const parasList = (art && Array.isArray(art.paras)) ? art.paras : [];
+    const poff = [];
+    let o = 0;
+    for (const p of parasList) {
+      poff.push(o);
+      o += p.length + 1;
+    }
+    const full = parasList.join('\n');
+    const lay = _applyHlItemsToText(full, uh);
+    return { bg: lay.bg, bold: lay.bold, ital: lay.ital, poff };
+  }
+
+  function _computeHlLayers(text, uh) {
+    return _applyHlItemsToText(text, uh);
   }
 
   function paint(s, q, uh, kwOn = true, preHl = null) {
@@ -3243,7 +3558,7 @@
 
   function renderInline(p, opts) {
     const {
-      q = '', uh = [], selfNo = '', selfKey = '', hasLocal = null,
+      q = '', uh = [], artHl = null, selfNo = '', selfKey = '', hasLocal = null,
       cetvelHarita = null, law = null, art = null, paraIdx = -1,
       kwOn = true, fnMap = null, parasalSpans = null,
     } = opts || {};
@@ -3253,7 +3568,17 @@
       const secByPara = maddeBolumAtiflari(law, art, selfNo);
       extraSecRefs = secByPara[paraIdx] || null;
     }
-    const hlLayers = (uh && uh.length && norm(p).length === p.length) ? _computeHlLayers(p, uh) : null;
+    let hlLayers = null;
+    if (artHl && paraIdx >= 0 && artHl.poff && artHl.poff[paraIdx] != null && norm(p).length === p.length) {
+      const p0 = artHl.poff[paraIdx];
+      hlLayers = {
+        bg: artHl.bg.slice(p0, p0 + p.length),
+        bold: artHl.bold.slice(p0, p0 + p.length),
+        ital: artHl.ital.slice(p0, p0 + p.length),
+      };
+    } else if (uh && uh.length && norm(p).length === p.length) {
+      hlLayers = _computeHlLayers(p, uh);
+    }
     const linkHlClasses = (aIdx, bIdx) => {
       if (!hlLayers) return '';
       let lbg = '', lb = false, li = false;
@@ -3297,7 +3622,8 @@
         html += paint(p.slice(cur, sp.a), q, uh, kwOn, preHl);
       }
       if (sp.t === 'note') {
-        html += `<i class="note-tag">${esc(sp.v)}</i>`;
+        const preHl = hlLayers ? { ...hlLayers, offset: sp.a } : null;
+        html += `<i class="note-tag">${paint(sp.v, q, uh, false, preHl)}</i>`;
       } else if (sp.t === 'fn') {
         const hasFn = !fnMap || Boolean(fnMap[sp.v]);
         html += `<sup class="fn-ref${hasFn ? '' : ' fn-missing'}" data-f="${sp.v}" role="button" tabindex="0" aria-label="Dipnot ${sp.v}">${sp.v}</sup>`;
@@ -3621,7 +3947,7 @@
     etiket, anahtar, kanunAnahtarCoz, fikraHaritasi, paraAtiflar, maddeAtiflari,
     bolumIndeksi, kanunBolumleri, bolumCoz, bolumEtiketOzet, maddeBolumAtiflari,
     ilgiliKanunlar, gelenAtiflar,
-    paint, renderInline, renderPara, renderTable, renderBlocks,
+    paint, computeArticleHlLayers, renderInline, renderPara, renderTable, renderBlocks,
     renderNoteHtml, stripNoteMarkup,
     aramaSonuc, eski, degisiklikTablosu, maxTarih,
   };
