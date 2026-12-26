@@ -3786,8 +3786,137 @@
     return out;
   }
 
+  function _isNoteTableSep(line) {
+    const s = String(line || '').trim();
+    if (!s || (!s.includes('|') && !s.includes('+'))) return false;
+    const dashes = (s.match(/[-=–—─━]/g) || []).length;
+    if (dashes < 3) return false;
+    return s.replace(/[\s|:+\-=–—─━]/g, '').length === 0;
+  }
+
+  function _stripOuterPipes(line) {
+    let s = String(line || '').trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|')) s = s.slice(0, -1);
+    return s;
+  }
+
+  function _lineHasNotePipe(line) {
+    const s = String(line || '').trim();
+    if (!s || !s.includes('|')) return false;
+    const inner = _stripOuterPipes(s);
+    if (!inner.includes('|')) return false;
+    const parts = inner.split('|');
+    return parts.length >= 2 && parts.some((p) => p.trim().length > 0);
+  }
+
+  function _cleanNoteCellAlignDot(cell) {
+    let c = String(cell || '').trim();
+    // PC'de hizalama için satır başına konulan ".     Başlık" noktasını temizle
+    c = c.replace(/^\.\s{2,}(.+)$/, '$1').trim();
+    c = c.replace(/^(==(?:\s*[a-zA-ZçğıöşüÇĞİÖŞÜ]{1,10}\s*::?\s*)?)\.\s{2,}(.+?==)$/, '$1$2');
+    return c;
+  }
+
+  function _splitNoteTableRow(line, cleanDot = false) {
+    return _stripOuterPipes(line).split('|').map((raw) => {
+      const c = raw.trim();
+      return cleanDot ? _cleanNoteCellAlignDot(c) : c;
+    });
+  }
+
+  function _parseNoteTableAlign(sepLine, colCount) {
+    const cells = _stripOuterPipes(sepLine).split(/[|+]/).map((x) => x.trim());
+    const out = [];
+    for (let i = 0; i < colCount; i++) {
+      const c = cells[i] || '';
+      const l = c.startsWith(':');
+      const r = c.endsWith(':');
+      out.push(l && r ? 'center' : (r ? 'right' : ''));
+    }
+    return out;
+  }
+
+  function _renderNoteTable(headerCells, bodyRows, aligns) {
+    const cols = Math.max(
+      headerCells ? headerCells.length : 0,
+      ...bodyRows.map((r) => r.length),
+      2
+    );
+    const alAttr = (ci) => {
+      const al = aligns && aligns[ci];
+      return al ? ` style="text-align:${al}"` : '';
+    };
+    const thead = headerCells
+      ? `<thead><tr>${Array.from({ length: cols }, (_, ci) => `<th${alAttr(ci)}>${_renderNoteInline(headerCells[ci] || '', 0)}</th>`).join('')}</tr></thead>`
+      : '';
+    const tbodyRows = bodyRows.map((row) => (
+      `<tr>${Array.from({ length: cols }, (_, ci) => `<td${alAttr(ci)}>${_renderNoteInline(row[ci] || '', 0)}</td>`).join('')}</tr>`
+    )).join('');
+    return `<div class="note-tbl-wrap"><table class="note-tbl${headerCells ? '' : ' is-headless'}">${thead}<tbody>${tbodyRows}</tbody></table></div>`;
+  }
+
   function renderNoteHtml(text) {
-    return String(text || '').split('\n').map((ln) => _renderNoteInline(ln, 0)).join('<br>');
+    const raw = String(text || '').replace(/\r\n?/g, '\n');
+    if (!raw) return '';
+    const lines = raw.split('\n');
+    const blocks = [];
+    let proseBuf = [];
+    const flushProse = (trimTrailingBlank = false) => {
+      if (trimTrailingBlank && proseBuf.length && proseBuf[proseBuf.length - 1].trim() === '') {
+        proseBuf.pop();
+      }
+      if (!proseBuf.length) return;
+      blocks.push(`<div class="note-prose">${proseBuf.map((ln) => _renderNoteInline(ln, 0)).join('<br>')}</div>`);
+      proseBuf = [];
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      // Kural 1: Başlık | Başlık + ---- | ---- ayırıcı satırlı tablo
+      if (_lineHasNotePipe(lines[i]) && i + 1 < lines.length && _isNoteTableSep(lines[i + 1])) {
+        flushProse(true);
+        const header = _splitNoteTableRow(lines[i], true);
+        const aligns = _parseNoteTableAlign(lines[i + 1], header.length);
+        const rows = [];
+        let j = i + 2;
+        while (j < lines.length) {
+          if (_isNoteTableSep(lines[j])) { j++; continue; }
+          if (_lineHasNotePipe(lines[j])) {
+            rows.push(_splitNoteTableRow(lines[j], true));
+            j++;
+          } else {
+            break;
+          }
+        }
+        blocks.push(_renderNoteTable(header, rows, aligns));
+        i = j - 1;
+        if (i + 1 < lines.length && lines[i + 1].trim() === '') i++;
+        continue;
+      }
+
+      // Kural 2: Ayırıcı satırsız ardışık | sütunlu karşılaştırma satırları (>= 2 satır, tutarlı sütun sayısı)
+      if (_lineHasNotePipe(lines[i]) && !_isNoteTableSep(lines[i]) && i + 1 < lines.length && _lineHasNotePipe(lines[i + 1]) && !_isNoteTableSep(lines[i + 1])) {
+        let j = i;
+        const peekRows = [];
+        while (j < lines.length && _lineHasNotePipe(lines[j]) && !_isNoteTableSep(lines[j])) {
+          peekRows.push(_splitNoteTableRow(lines[j], j === i));
+          j++;
+        }
+        const lens = peekRows.map((r) => r.length);
+        const minL = Math.min(...lens), maxL = Math.max(...lens);
+        if (peekRows.length >= 2 && minL >= 2 && maxL - minL <= 1) {
+          flushProse(true);
+          blocks.push(_renderNoteTable(null, peekRows, []));
+          i = j - 1;
+          if (i + 1 < lines.length && lines[i + 1].trim() === '') i++;
+          continue;
+        }
+      }
+
+      proseBuf.push(lines[i]);
+    }
+    flushProse(false);
+    return blocks.join('');
   }
 
   // ---- Arama ----

@@ -1,11 +1,11 @@
-const CACHE = 'mevzuat-v13';
+const CACHE = 'mevzuat-v14';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=23',
-  'parser.js?v=23',
-  'parasal.js?v=23',
-  'app.js?v=23',
+  'styles.css?v=24',
+  'parser.js?v=24',
+  'parasal.js?v=24',
+  'app.js?v=24',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',

@@ -32,6 +32,8 @@
   // Çekirdek kanunların yürürlükten kalkmış selef kanunları (Eski TCK, BK, HUMK, CMUK, MK, TTK, İş)
   const CORE_OLD_NOS = new Set(['765', '818', '1086', '1412', '743', '6762', '1475']);
 
+  const APP_V = 'v24';
+
   const getJSON = (k, def) => { try { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ?? def; } catch { return def; } };
   const setJSON = (k, val) => { try { localStorage.setItem(k, JSON.stringify(val)); } catch {} };
 
@@ -40,6 +42,9 @@
     br: localStorage.getItem('br') || 'main',
     theme: localStorage.getItem('theme') || 'auto',
     fontSize: parseInt(localStorage.getItem('fontSize') || '18', 10) || 18,
+    hlLevel: Math.max(50, Math.min(200, parseInt(localStorage.getItem('hlLevel') || '135', 10) || 135)),
+    readFont: localStorage.getItem('readFont') === 'sans' ? 'sans' : 'serif',
+    readLh: ['compact', 'normal', 'relaxed'].includes(localStorage.getItem('readLh')) ? localStorage.getItem('readLh') : 'normal',
     kwOn: localStorage.getItem('kwOn') !== '0',
     parasalOn: localStorage.getItem('parasalOn') !== '0',
     parasalYil: localStorage.getItem('parasalYil') || 'oto',
@@ -54,6 +59,14 @@
   let kGoc = getJSON('kGoc', {});
   let recents = getJSON('recents', []);
   let catalog = getJSON('catalog', []);
+  let curArtCtx = null;
+  let lastValidSel = null;
+  let restoringSelection = false;
+  let quizMode = false;
+  let fikraStripOpen = false;
+  let pendingScrollQuote = '';
+  let nbLawFilter = 'all';
+  let nbColorFilter = 'all';
 
   const saveHl = () => setJSON('hl', hl);
   const saveNotes = () => setJSON('notes', notes);
@@ -1018,19 +1031,259 @@
     setJSON('recents', recents);
   };
 
+  const HL_PALETTES = {
+    light: {
+      r: [239, 83, 80, 0.30],
+      g: [46, 184, 114, 0.29],
+      y: [245, 200, 32, 0.38],
+      m: [56, 139, 240, 0.29],
+      t: [24, 186, 186, 0.29],
+      minA: 0.12, maxA: 0.78,
+    },
+    dark: {
+      r: [255, 107, 94, 0.32],
+      g: [72, 214, 142, 0.30],
+      y: [242, 198, 48, 0.32],
+      m: [92, 168, 255, 0.32],
+      t: [56, 208, 208, 0.30],
+      minA: 0.14, maxA: 0.68,
+    },
+  };
+  const READ_LH_MAP = { compact: '1.58', normal: '1.74', relaxed: '1.92' };
+  const HL_PRESETS = [[70, 'Hafif'], [100, 'Orta'], [135, 'Belirgin'], [180, 'Canlı']];
+
   function applyPrefs() {
     const c = cfg();
     const root = document.documentElement;
     if (c.theme === 'auto') root.removeAttribute('data-theme');
     else root.setAttribute('data-theme', c.theme);
     root.style.setProperty('--read-size', `${Math.max(14, Math.min(24, c.fontSize))}px`);
+    root.style.setProperty('--read-lh', READ_LH_MAP[c.readLh] || '1.74');
+    root.style.setProperty('--font-read-active', c.readFont === 'sans' ? 'var(--font-ui)' : 'var(--font-read)');
+    const dark = c.theme === 'dark' || (c.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+    const pal = dark ? HL_PALETTES.dark : HL_PALETTES.light;
+    const scale = c.hlLevel / 100;
+    const rgba = (col) => {
+      const a = Math.max(pal.minA, Math.min(pal.maxA, col[3] * scale));
+      return `rgba(${col[0]}, ${col[1]}, ${col[2]}, ${a.toFixed(2)})`;
+    };
+    root.style.setProperty('--hl-r', rgba(pal.r));
+    root.style.setProperty('--nhl-r', rgba(pal.r));
+    root.style.setProperty('--hl-g', rgba(pal.g));
+    root.style.setProperty('--nhl-g', rgba(pal.g));
+    root.style.setProperty('--hl-y', rgba(pal.y));
+    root.style.setProperty('--nhl-s', rgba(pal.y));
+    root.style.setProperty('--hl-m', rgba(pal.m));
+    root.style.setProperty('--nhl-m', rgba(pal.m));
+    root.style.setProperty('--hl-t', rgba(pal.t));
+    root.style.setProperty('--nhl-c', rgba(pal.t));
     const metaTheme = $('meta[name="theme-color"]');
     if (metaTheme) {
-      const dark = c.theme === 'dark' || (c.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
       metaTheme.content = dark ? '#0f151b' : (c.theme === 'sepia' ? '#efe6d5' : '#f6f3eb');
     }
   }
   applyPrefs();
+  try {
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyPrefs);
+  } catch {}
+
+  function buildAppearanceControlsHtml(c, includeExtras = false) {
+    const presetHtml = HL_PRESETS.map(([val, lbl]) => (
+      `<button type="button" class="btn${Math.abs(c.hlLevel - val) <= 2 ? ' is-on' : ''}" data-hlp="${val}">${lbl}</button>`
+    )).join('');
+    return `
+      <div class="appear-block">
+        <div>
+          <div class="appear-lbl"><span>Tema</span></div>
+          <div class="seg-group" data-grp="theme">
+            ${[['auto', 'Sistem'], ['light', 'Kâğıt'], ['sepia', 'Sepya'], ['dark', 'Gece']].map(([k, l]) =>
+              `<button type="button" class="btn${c.theme === k ? ' is-on' : ''}" data-th="${k}">${l}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="appear-lbl"><span>Yazı Boyutu</span><span class="appear-val" data-fs-val>${c.fontSize}px</span></div>
+          <div class="seg-group">
+            <button type="button" class="btn" data-fs="-1">A−</button>
+            <button type="button" class="btn" data-fs="0" disabled style="opacity:.82" data-fs-mid>${c.fontSize}px</button>
+            <button type="button" class="btn" data-fs="1">A+</button>
+          </div>
+        </div>
+        <div class="seg-pair">
+          <div>
+            <div class="appear-lbl"><span>Yazı Tipi</span></div>
+            <div class="seg-group" data-grp="font">
+              <button type="button" class="btn${c.readFont === 'serif' ? ' is-on' : ''}" data-rf="serif" style="font-family:var(--font-read)">Serif</button>
+              <button type="button" class="btn${c.readFont === 'sans' ? ' is-on' : ''}" data-rf="sans" style="font-family:var(--font-ui)">Sans</button>
+            </div>
+          </div>
+          <div>
+            <div class="appear-lbl"><span>Satır Aralığı</span></div>
+            <div class="seg-group" data-grp="lh">
+              ${[['compact', 'Sıkı'], ['normal', 'Normal'], ['relaxed', 'Geniş']].map(([k, l]) =>
+                `<button type="button" class="btn${c.readLh === k ? ' is-on' : ''}" data-lh="${k}">${l}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="appear-lbl"><span>Vurgu Canlılığı</span><span class="appear-val" data-hl-val>%${c.hlLevel}</span></div>
+          <input type="range" class="hl-range" id="hl-level" min="50" max="200" step="5" value="${c.hlLevel}" aria-label="Vurgu canlılığı">
+          <div class="hl-presets" data-grp="hlp">${presetHtml}</div>
+          <div class="hl-preview-strip" aria-label="Vurgu önizleme">
+            <span class="uy">Sarı</span>
+            <span class="ug">Yeşil</span>
+            <span class="ur">Kırmızı</span>
+            <span class="um">Mavi</span>
+            <span class="ut">Turkuaz</span>
+          </div>
+        </div>
+        <button type="button" class="btn${c.kwOn ? ' is-on' : ''}" data-kw-toggle style="width:100%">
+          Hukuki kavram renklendirmesi: ${c.kwOn ? 'Açık' : 'Kapalı'}
+        </button>
+        ${includeExtras ? `
+        <button type="button" class="btn${c.parasalOn ? ' is-on' : ''}" data-pr-toggle style="width:100%">
+          Parasal sınır ve İPC rozetleri: ${c.parasalOn ? 'Açık' : 'Kapalı'}
+        </button>` : ''}
+      </div>`;
+  }
+
+  function bindAppearanceControls(container, onLiveReRender = null) {
+    const syncHlPresets = (val) => {
+      container.querySelectorAll('[data-hl-val]').forEach((el) => { el.textContent = `%${val}`; });
+      container.querySelectorAll('[data-hlp]').forEach((b) => b.classList.toggle('is-on', Math.abs(val - Number(b.dataset.hlp)) <= 2));
+      const rng = container.querySelector('#hl-level');
+      if (rng && Number(rng.value) !== val) rng.value = String(val);
+    };
+    const rng = container.querySelector('#hl-level');
+    if (rng) {
+      rng.oninput = () => {
+        const val = Math.max(50, Math.min(200, parseInt(rng.value, 10) || 135));
+        localStorage.setItem('hlLevel', String(val));
+        applyPrefs();
+        syncHlPresets(val);
+      };
+    }
+    container.onclick = (e) => {
+      const th = e.target.closest('[data-th]');
+      if (th) {
+        localStorage.setItem('theme', th.dataset.th);
+        applyPrefs();
+        container.querySelectorAll('[data-th]').forEach((x) => x.classList.toggle('is-on', x === th));
+        return;
+      }
+      const fs = e.target.closest('[data-fs]');
+      if (fs && fs.dataset.fs !== '0') {
+        const v_ = Math.max(14, Math.min(24, cfg().fontSize + parseInt(fs.dataset.fs, 10)));
+        localStorage.setItem('fontSize', String(v_));
+        applyPrefs();
+        container.querySelectorAll('[data-fs-val], [data-fs-mid]').forEach((el) => { el.textContent = v_ + 'px'; });
+        return;
+      }
+      const rf = e.target.closest('[data-rf]');
+      if (rf) {
+        localStorage.setItem('readFont', rf.dataset.rf);
+        applyPrefs();
+        container.querySelectorAll('[data-rf]').forEach((x) => x.classList.toggle('is-on', x === rf));
+        return;
+      }
+      const lh = e.target.closest('[data-lh]');
+      if (lh) {
+        localStorage.setItem('readLh', lh.dataset.lh);
+        applyPrefs();
+        container.querySelectorAll('[data-lh]').forEach((x) => x.classList.toggle('is-on', x === lh));
+        return;
+      }
+      const hlp = e.target.closest('[data-hlp]');
+      if (hlp) {
+        const val = Math.max(50, Math.min(200, parseInt(hlp.dataset.hlp, 10) || 135));
+        localStorage.setItem('hlLevel', String(val));
+        applyPrefs();
+        syncHlPresets(val);
+        return;
+      }
+      const kw = e.target.closest('[data-kw-toggle]');
+      if (kw) {
+        const next = !cfg().kwOn;
+        localStorage.setItem('kwOn', next ? '1' : '0');
+        kw.classList.toggle('is-on', next);
+        kw.textContent = `Hukuki kavram renklendirmesi: ${next ? 'Açık' : 'Kapalı'}`;
+        if (onLiveReRender) onLiveReRender();
+        toast(next ? 'Kavram renklendirmesi açıldı' : 'Kavram renklendirmesi kapatıldı');
+        return;
+      }
+      const pr = e.target.closest('[data-pr-toggle]');
+      if (pr) {
+        const next = !cfg().parasalOn;
+        localStorage.setItem('parasalOn', next ? '1' : '0');
+        pr.classList.toggle('is-on', next);
+        pr.textContent = `Parasal sınır ve İPC rozetleri: ${next ? 'Açık' : 'Kapalı'}`;
+        if (onLiveReRender) onLiveReRender();
+        toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
+      }
+    };
+  }
+
+  function openAppearanceSheet() {
+    openSheet({
+      title: 'Okuma Görünümü',
+      subtitle: 'Tema, yazı boyutu, aralık ve vurgu canlılığı',
+      modal: true,
+      bodyHtml: buildAppearanceControlsHtml(cfg(), true),
+      footHtml: '<button class="btn btn-primary" id="ap-done">Tamam</button>',
+      onMount: (body, foot) => {
+        bindAppearanceControls(body, () => {
+          if (curView === 'a' && curArtCtx) refreshArticleBodyInPlace();
+        });
+        $('#ap-done', foot).onclick = closeSheet;
+      },
+    });
+  }
+
+  function openShortcutsSheet() {
+    const rows = [
+      ['/ · Ctrl+K', 'Hızlı erişim & arama'],
+      ['← · →', 'Önceki / sonraki madde'],
+      ['b · .', 'İçindekiler dizini'],
+      ['c', 'Cetvel ve listeler'],
+      ['a · l', 'Atıflar ve bağlantılar'],
+      ['L', 'Elle bağlantı ekle'],
+      ['n', 'Maddeye not ekle'],
+      ['t', 'Değişiklik tarihçesi'],
+      ['g', 'Görünüm & vurgu canlılığı'],
+      ['e', 'Ezber modu (aç/kapat)'],
+      ['p', 'Parasal rozetler (aç/kapat)'],
+      ['Shift+P', 'Parasal sınırlar ekranı'],
+      ['Esc', 'Pencereyi / seçimi kapat'],
+      ['?', 'Bu kısayol rehberi'],
+    ];
+    openSheet({
+      title: 'Klavye Kısayolları',
+      subtitle: 'Masaüstünde hızlı gezinme ve çalışma tuşları',
+      modal: true,
+      bodyHtml: `<div class="kbd-grid">${rows.map(([k, d]) => `<div class="kbd-row"><span>${esc(d)}</span><kbd>${esc(k)}</kbd></div>`).join('')}</div>`,
+      footHtml: '<button class="btn btn-primary" id="kbd-done">Kapat</button>',
+      onMount: (_, foot) => { $('#kbd-done', foot).onclick = closeSheet; },
+    });
+  }
+
+  function updateReadProgress() {
+    const bar = $('#read-prog');
+    if (!bar) return;
+    if (curView !== 'a') {
+      bar.hidden = true;
+      bar.style.width = '0%';
+      return;
+    }
+    const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    if (max <= 40) {
+      bar.hidden = true;
+      bar.style.width = '0%';
+      return;
+    }
+    bar.hidden = false;
+    const pct = Math.max(0, Math.min(100, (window.scrollY / max) * 100));
+    bar.style.width = pct.toFixed(1) + '%';
+  }
+  window.addEventListener('scroll', updateReadProgress, { passive: true });
 
   let toastTimer = null;
   function toast(msg) {
@@ -1610,7 +1863,7 @@
         `<span class="pwa-diag-item ${hasManifest ? 'is-ok' : 'is-warn'}" id="pwa-diag-manifest">${hasManifest ? '✓ Manifest bağlı' : '• Manifest etiketi eksik'}</span>`,
         `<span class="pwa-diag-item ${hasSwCtrl ? 'is-ok' : 'is-warn'}" id="pwa-diag-sw">${hasSwCtrl ? '✓ SW aktif' : '• SW bekleniyor'}</span>`,
         pill(standalone || Boolean(deferredInstallPrompt), standalone ? 'Kurulu' : (deferredInstallPrompt ? 'Kuruluma hazır' : 'Menüden kurulabilir')),
-        `<span class="pwa-diag-item">v22</span>`,
+        `<span class="pwa-diag-item">${APP_V}</span>`,
       ].join('');
       const alertBox = $('#pwa-diag-alert');
       if (alertBox) { alertBox.hidden = true; alertBox.innerHTML = ''; }
@@ -2784,7 +3037,8 @@
     const item = existingId != null ? arr.find((x) => String(x.id) === String(existingId)) : null;
     const qText = item ? item.q : quote;
     const initText = item ? item.text : '';
-    const hasMarkup = (s) => /==|\*/.test(s || '');
+    const hasMarkup = (s) => /==|\*|\|/.test(s || '');
+    const initMono = initText.includes('|');
 
     openSheet({
       title: item ? 'Notu Düzenle' : 'Yeni Not',
@@ -2801,15 +3055,17 @@
           <span class="ntb-sep"></span>
           <button type="button" class="ntb-btn ntb-fmt" data-wrap="**|**" title="Kalın (Ctrl+B)"><b>B</b></button>
           <button type="button" class="ntb-btn ntb-fmt" data-wrap="*|*" title="İtalik (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="ntb-btn" data-act="table" title="Karşılaştırma tablosu ekle / dönüştür">⊞ Tablo</button>
+          <button type="button" class="ntb-btn${initMono ? ' is-on' : ''}" id="note-mono-btn" title="Hizalı (monospace) yazı tipi">Mono</button>
           <button type="button" class="ntb-btn ntb-fmt" data-act="clear" title="Seçimdeki biçimi temizle">✕</button>
           <button type="button" class="ntb-btn ntb-pv" id="note-pv-btn" title="Önizlemeyi aç/kapat">Önizle</button>
         </div>
-        <textarea id="note-ta" class="field note-ta" rows="6" placeholder="Notunuzu yazın… (Seçili metni üstteki renklerle vurgulayabilirsiniz)">${esc(initText)}</textarea>
+        <textarea id="note-ta" class="field note-ta${initMono ? ' is-mono' : ''}" rows="7" placeholder="Notunuzu yazın… (Karşılaştırma için | ile sütun ayırabilirsiniz)">${esc(initText)}</textarea>
         <div id="note-pv-wrap" class="note-preview-wrap"${hasMarkup(initText) ? '' : ' hidden'}>
           <div class="note-preview-hd">Canlı Önizleme</div>
           <div id="note-pv" class="note-preview">${renderNoteHtml(initText)}</div>
         </div>
-        <div class="mlink-hint" style="margin-top:6px">Kısayollar: <code>Ctrl+B</code> kalın · <code>Ctrl+I</code> italik · <code>Ctrl+S</code> kaydet · Sözdizimi: <code>==sarı==</code>, <code>==r:kırmızı==</code>, <code>==g:yeşil==</code>, <code>==m:mavi==</code>, <code>==c:turkuaz==</code></div>`,
+        <div class="mlink-hint" style="margin-top:6px">Kısayollar: <code>Ctrl+B</code> kalın · <code>Ctrl+I</code> italik · <code>Ctrl+S</code> kaydet · Tablo: <code>Başlık 1 | Başlık 2</code> ve altına <code>--- | ---</code></div>`,
       footHtml: `
         ${item ? '<button class="btn" id="note-del" style="color:var(--r)">Sil</button>' : ''}
         <button class="btn" id="note-cancel">Vazgeç</button>
@@ -2819,6 +3075,7 @@
         const pvWrap = $('#note-pv-wrap', body);
         const pvEl = $('#note-pv', body);
         const pvBtn = $('#note-pv-btn', body);
+        const monoBtn = $('#note-mono-btn', body);
         let pvForce = false;
 
         const syncPreview = () => {
@@ -2850,6 +3107,35 @@
           syncPreview();
         };
 
+        const insertTable = () => {
+          const s = ta.selectionStart ?? ta.value.length;
+          const en = ta.selectionEnd ?? ta.value.length;
+          const val = ta.value;
+          const sel = val.slice(s, en).trim();
+          let tbl;
+          if (sel && sel.includes('\n')) {
+            const rows = sel.split(/\r?\n/).filter((x) => x.trim()).map((ln) => (
+              ln.includes('|') ? ln.trim() : ln.split(/\t+|\s{2,}/).map((c) => c.trim()).filter(Boolean).join(' | ')
+            ));
+            if (rows.length >= 1) {
+              const colN = Math.max(2, rows[0].split('|').length);
+              const sep = Array.from({ length: colN }, () => '---------').join(' | ');
+              tbl = [rows[0], sep, ...rows.slice(1)].join('\n');
+            } else {
+              tbl = 'Başlık 1 | Başlık 2\n---------|---------\nÖzellik 1 | Özellik 2';
+            }
+          } else {
+            const prefix = s > 0 && val[s - 1] !== '\n' ? '\n\n' : '';
+            tbl = `${prefix}Başlık 1 | Başlık 2\n---------|---------\nÖzellik 1 | Özellik 2\n`;
+          }
+          ta.value = val.slice(0, s) + tbl + val.slice(en);
+          ta.classList.add('is-mono');
+          monoBtn.classList.add('is-on');
+          ta.focus();
+          ta.setSelectionRange(s + tbl.length, s + tbl.length);
+          syncPreview();
+        };
+
         $('#note-tb', body).onclick = (e) => {
           const btn = e.target.closest('button');
           if (!btn) return;
@@ -2858,6 +3144,16 @@
             if (!pvForce && hasMarkup(ta.value)) pvWrap.hidden = !pvWrap.hidden;
             else syncPreview();
             pvBtn.classList.toggle('is-on', !pvWrap.hidden);
+            return;
+          }
+          if (btn.id === 'note-mono-btn') {
+            const on = ta.classList.toggle('is-mono');
+            btn.classList.toggle('is-on', on);
+            ta.focus();
+            return;
+          }
+          if (btn.dataset.act === 'table') {
+            insertTable();
             return;
           }
           if (btn.dataset.act === 'clear') {
@@ -2968,7 +3264,30 @@
 
     let nbFilter = 'all';
     let entries = buildEntries();
-    const renderStat = () => `${entries.filter((x) => x.type === 'note').length} not · ${entries.filter((x) => x.type === 'hl').length} vurgu · ${entries.filter((x) => x.type === 'link').length} bağlantı`;
+    const renderStat = (list = entries) => `${list.filter((x) => x.type === 'note').length} not · ${list.filter((x) => x.type === 'hl').length} vurgu · ${list.filter((x) => x.type === 'link').length} bağlantı`;
+
+    const lawOptsHtml = () => {
+      const counts = new Map();
+      for (const e of entries) counts.set(e.slug, (counts.get(e.slug) || 0) + 1);
+      const opts = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([slug, cnt]) => {
+        const meta = bySlug.get(slug);
+        const ab = meta ? badgeInfo(meta).text : slug.slice(0, 8).toUpperCase();
+        const nm = meta ? trTitle(meta.title).slice(0, 34) : slug;
+        return `<option value="${esc(slug)}"${nbLawFilter === slug ? ' selected' : ''}>${esc(ab)} — ${esc(nm)} (${cnt})</option>`;
+      });
+      return `<option value="all"${nbLawFilter === 'all' ? ' selected' : ''}>Tüm kanunlar (${entries.length})</option>${opts.join('')}`;
+    };
+
+    const colorDots = [
+      ['all', '', 'Tümü', 'Tümü'],
+      ['y', '#f2c94c', '', 'Sarı'],
+      ['g', '#5fd49a', '', 'Yeşil'],
+      ['r', '#ff7b6b', '', 'Kırmızı'],
+      ['m', '#5b9ef5', '', 'Mavi'],
+      ['t', '#53d1d1', '', 'Turkuaz'],
+    ].map(([c, bg, txt, lbl]) => (
+      `<button type="button" class="nb-cdot${nbColorFilter === c ? ' is-on' : ''}" data-nc="${c}" title="${lbl}"${bg ? ` style="background:${bg};border-color:transparent"` : ''}>${txt}</button>`
+    )).join('');
 
     v.innerHTML = `
       <div class="law-head-bar" style="flex-wrap:wrap;gap:8px">
@@ -2986,6 +3305,10 @@
         <button class="chip" data-nf="hl">Vurgular</button>
         <button class="chip" data-nf="link">Bağlantılar</button>
       </div>
+      <div class="nb-subfilters">
+        <select id="nb-law" class="field nb-law-sel" aria-label="Kanun filtresi">${lawOptsHtml()}</select>
+        <div class="nb-color-row" id="nb-colors" role="group" aria-label="Renk filtresi">${colorDots}</div>
+      </div>
       <div class="input-box" style="margin-bottom:12px">
         ${IC.search}
         <input id="nb-q" type="search" placeholder="Not, vurgu veya bağlantılarda ara…">
@@ -2994,11 +3317,18 @@
 
     const draw = () => {
       entries = buildEntries();
-      const stEl = $('#nb-stat');
-      if (stEl) stEl.textContent = renderStat();
+      const lawSel = $('#nb-law');
+      if (lawSel) {
+        if (nbLawFilter !== 'all' && !entries.some((x) => x.slug === nbLawFilter)) nbLawFilter = 'all';
+        lawSel.innerHTML = lawOptsHtml();
+      }
+      const colorsEl = $('#nb-colors');
+      if (colorsEl) colorsEl.hidden = (nbFilter === 'note' || nbFilter === 'link');
       const q = trDusur($('#nb-q').value.trim());
       const filtered = entries.filter((x) => {
         if (nbFilter !== 'all' && x.type !== nbFilter) return false;
+        if (nbLawFilter !== 'all' && x.slug !== nbLawFilter) return false;
+        if (nbColorFilter !== 'all' && (x.type !== 'hl' || x.color !== nbColorFilter)) return false;
         if (!q) return true;
         const meta = bySlug.get(x.slug);
         if (x.type === 'link') {
@@ -3009,20 +3339,27 @@
         const styleTxt = x.type === 'hl' ? hlStyleLabel(x.item) : '';
         return trDusur(`${bodyTxt} ${styleTxt} ${x.q || ''} ${etiket(x.k)} ${meta ? meta.title : x.slug}`).includes(q);
       });
+      const stEl = $('#nb-stat');
+      if (stEl) {
+        stEl.textContent = (nbLawFilter !== 'all' || nbColorFilter !== 'all' || q)
+          ? `${filtered.length} / ${entries.length} kayıt · ${renderStat(filtered)}`
+          : renderStat(entries);
+      }
       if (!filtered.length) {
-        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Henüz kayıt yok</h2><p>Bir maddede metin seçip vurgulayabilir, not veya elle bağlantı ekleyebilir ya da <b>k</b> betiğinden çıkan <code>defter.json</code> / <code>.md</code> dosyasını içe aktarabilirsiniz.</p></div>`;
+        $('#nb-list').innerHTML = `<div class="empty-state"><h2>Eşleşen kayıt yok</h2><p>Filtreleri sıfırlayabilir, bir maddede metin seçip vurgulayabilir veya <b>k</b> betiğinden çıkan <code>defter.json</code> / <code>.md</code> dosyasını içe aktarabilirsiniz.</p></div>`;
         return;
       }
       $('#nb-list').innerHTML = '<div class="card-list">' + filtered.map((x) => {
         const meta = bySlug.get(x.slug);
         const ab = meta ? badgeInfo(meta).text : x.slug.slice(0, 6).toUpperCase();
         if (x.type === 'note') {
-          return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}">
+          const sq = x.q ? ` data-scroll-q="${esc(x.q.slice(0, 120))}"` : '';
+          return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}"${sq}>
             <span class="item-no">${esc(ab)}</span>
             <div class="item-body">
               <div class="item-title">${esc(etiket(x.k))} · ✎ Not</div>
               ${x.q ? `<div class="note-quote">“${esc(x.q.slice(0, 90))}”</div>` : ''}
-              <span class="item-sub note-rendered" style="color:var(--ink)">${renderNoteHtml(x.text)}</span>
+              <div class="item-sub note-rendered" style="color:var(--ink)">${renderNoteHtml(x.text)}</div>
             </div>
             <div class="nb-item-actions">
               <button class="btn btn-sm btn-ghost" data-edit-nb-note="${esc(x.id)}" data-nb-slug="${esc(x.slug)}" data-nb-k="${esc(x.k)}" aria-label="Düzenle">✎</button>
@@ -3046,7 +3383,7 @@
         }
         const cls = hlStyleClass(x.item);
         const lbl = hlStyleLabel(x.item);
-        return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}">
+        return `<div class="list-item" data-go-nb="${esc(L(x.slug, x.k))}" data-scroll-q="${esc(x.text.slice(0, 120))}">
           <span class="item-no">${esc(ab)}</span>
           <div class="item-body">
             <div class="item-title">${esc(etiket(x.k))} · <span class="${esc(cls)}" style="padding:1px 6px">${esc(lbl)}</span></div>
@@ -3061,7 +3398,20 @@
       const b = e.target.closest('[data-nf]');
       if (!b) return;
       nbFilter = b.dataset.nf;
+      if (nbFilter === 'note' || nbFilter === 'link') nbColorFilter = 'all';
       $('#nb-filters').querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b));
+      $('#nb-colors').querySelectorAll('[data-nc]').forEach((x) => x.classList.toggle('is-on', x.dataset.nc === nbColorFilter));
+      draw();
+    };
+    $('#nb-law').onchange = (e) => {
+      nbLawFilter = e.target.value || 'all';
+      draw();
+    };
+    $('#nb-colors').onclick = (e) => {
+      const b = e.target.closest('[data-nc]');
+      if (!b) return;
+      nbColorFilter = b.dataset.nc;
+      $('#nb-colors').querySelectorAll('[data-nc]').forEach((x) => x.classList.toggle('is-on', x === b));
       draw();
     };
 
@@ -3097,7 +3447,10 @@
         return;
       }
       const go = e.target.closest('[data-go-nb]');
-      if (go) { location.hash = go.dataset.goNb; }
+      if (go) {
+        pendingScrollQuote = go.dataset.scrollQ || '';
+        location.hash = go.dataset.goNb;
+      }
     };
 
     $('#nb-q').oninput = draw;
@@ -3491,12 +3844,69 @@
     }
   }
 
+  function buildArticleBodyInner(ctx) {
+    const { law, art: a, q, fk, fMap } = ctx;
+    const mk = law.f + '|' + a.k;
+    const uh = hl[mk] || [];
+    const hasLocal = (key) => law.idx[key] != null;
+    const c = cfg();
+    const kwOn = c.kwOn;
+    const merged = PR ? PR.getMergedData() : null;
+    const hedefYil = PR ? PR.aktifYil(c.parasalYil) : new Date().getFullYear();
+    const parasalOn = Boolean(PR && c.parasalOn && !law.mulga && !a.cetvel);
+    const pInfo = parasalOn ? PR.maddeParasalKayitlari(law, a, fikraHaritasi, merged) : { kayitlar: [], isOto: false };
+    const pSpans = (parasalOn && pInfo.kayitlar.length) ? PR.paraParasalSpanlari(a, pInfo.kayitlar, hedefYil, merged.ydo) : {};
+    const artHl = (uh && uh.length) ? computeArticleHlLayers(a, uh) : null;
+    return a.tabloBloklar
+      ? renderBlocks(a.tabloBloklar, {
+          q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
+          cetvelHarita: law.cetvelHarita, law, art: a, kwOn, fnMap: law.fn,
+          parasalSpansMap: pSpans, fMap, fk, focusActive,
+        })
+      : a.paras.map((p, pi) => {
+          let h = renderPara(p, {
+            q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
+            cetvelHarita: law.cetvelHarita, law, art: a, paraIdx: pi, kwOn, fnMap: law.fn,
+            parasalSpans: pSpans[pi] || null,
+          });
+          if (fk != null && focusActive && fMap) {
+            const isHit = fMap[pi] && fMap[pi][0] === fk;
+            h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
+          }
+          return h;
+        }).join('');
+  }
+
+  function refreshArticleBodyInPlace() {
+    if (!curArtCtx) return;
+    const body = $('#art-body');
+    if (!body) return;
+    body.innerHTML = buildArticleBodyInner(curArtCtx);
+    body.classList.toggle('is-quiz', quizMode);
+    const mk = curArtCtx.law.f + '|' + curArtCtx.art.k;
+    const hasHl = Boolean((hl[mk] || []).length);
+    const qb = $('#btn-quiz');
+    if (qb) {
+      qb.hidden = !hasHl;
+      qb.classList.toggle('is-on', quizMode && hasHl);
+      qb.setAttribute('aria-pressed', String(Boolean(quizMode && hasHl)));
+      qb.innerHTML = `<b>${quizMode && hasHl ? '👁' : '◌'}</b> ${quizMode && hasHl ? 'Ezber Açık' : 'Ezber'}`;
+    }
+    updateReadProgress();
+  }
+
   // ---- Madde / Cetvel Okuma Ekranı ----
   function renderArticle(law, k, q = '', fk = null) {
     const resolvedK = kanunAnahtarCoz(law, k);
     const idx = resolvedK != null ? law.idx[resolvedK] : null;
     if (idx == null) return renderLaw(law, q);
     const a = law.arts[idx];
+    const sameArt = Boolean(curArtCtx && curArtCtx.law.f === law.f && curArtCtx.art.k === a.k);
+    if (!sameArt) {
+      quizMode = false;
+      fikraStripOpen = false;
+      lastValidSel = null;
+    }
     curView = 'a';
     curLaw = law;
     curKey = a.k;
@@ -3532,10 +3942,37 @@
     const validFns = a.fns.filter((n) => law.fn[n]);
     const totalConn = outgoing.length + incoming.length + extLaws.length + manOut.length + manIn.length;
     const fMap = fk != null ? fikraHaritasi(a.paras) : null;
+    curArtCtx = { law, art: a, q, fk, fMap };
+
+    const fikraJumpList = [];
+    if (!a.cetvel && a.paras.length >= 6) {
+      const seenF = new Set();
+      let domPi = 0;
+      const paraSrc = a.tabloBloklar
+        ? a.tabloBloklar.filter((b) => b.t === 'p').map((b) => b.metin)
+        : a.paras;
+      for (const pt of paraSrc) {
+        const mf = String(pt || '').match(/^\((\d{1,3})\)(?:\s|$)/) || String(pt || '').match(/^(\d{1,2})\.(?:\s|$)/);
+        if (mf) {
+          const fnNum = parseInt(mf[1], 10);
+          if (!seenF.has(fnNum)) {
+            seenF.add(fnNum);
+            fikraJumpList.push([fnNum, domPi]);
+          }
+        }
+        domPi++;
+      }
+    }
 
     const chips = [];
     if (fk != null) {
       chips.push(`<button class="chip chip-fn" id="toggle-focus">${focusActive ? `Odak: ${fk}. fıkra (Tümünü göster)` : `${fk}. fıkraya odaklan`}</button>`);
+    }
+    if (uh.length) {
+      chips.push(`<button class="chip chip-quiz${quizMode ? ' is-on' : ''}" id="btn-quiz" aria-pressed="${quizMode ? 'true' : 'false'}" title="Vurgulanan yerleri gizleyip kendini sına (e)"><b>${quizMode ? '👁' : '◌'}</b> ${quizMode ? 'Ezber Açık' : 'Ezber'}</button>`);
+    }
+    if (fikraJumpList.length >= 6) {
+      chips.push(`<button class="chip chip-fn${fikraStripOpen ? ' is-on' : ''}" id="toggle-fj" aria-expanded="${fikraStripOpen ? 'true' : 'false'}"><b>¶</b> Fıkralar (${fikraJumpList.length})</button>`);
     }
     const ctOgeleri = law.cetvelOgeleri || [];
     if (ctOgeleri.length) {
@@ -3582,28 +4019,15 @@
     if (incoming.length + manIn.length) chips.push(`<button class="chip" id="open-in-btn"><b>← ${incoming.length + manIn.length}</b> gelen atıf</button>`);
     if (validFns.length) chips.push(`<button class="chip chip-fn" id="jump-fn-btn">${validFns.slice(0, 4).map(toSup).join(' ')} ${validFns.length} dipnot</button>`);
 
+    const fikraJumpHtml = fikraJumpList.length >= 6
+      ? `<div class="fikra-jump-strip" id="fikra-jump-strip"${fikraStripOpen ? '' : ' hidden'}>${
+          fikraJumpList.map(([fnNum, domPi]) => `<button type="button" class="fj-btn" data-fj-pi="${domPi}">(${fnNum})</button>`).join('')
+        }</div>`
+      : '';
+
     const titleSups = a.titleFns.filter((n) => law.fn[n]).map((n) => `<sup class="fn-ref" data-f="${n}" role="button" tabindex="0">${n}</sup>`).join('');
     const sonDegText = a.sondeg ? `Son değişiklik: ${a.sondeg.slice(6, 8)}.${a.sondeg.slice(4, 6)}.${a.sondeg.slice(0, 4)}` : '';
-
-    const artHl = (uh && uh.length) ? computeArticleHlLayers(a, uh) : null;
-    const artBodyHtml = a.tabloBloklar
-      ? renderBlocks(a.tabloBloklar, {
-          q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
-          cetvelHarita: law.cetvelHarita, law, art: a, kwOn, fnMap: law.fn,
-          parasalSpansMap: pSpans, fMap, fk, focusActive,
-        })
-      : a.paras.map((p, pi) => {
-          let h = renderPara(p, {
-            q, uh, artHl, selfNo: law.no, selfKey: a.k, hasLocal,
-            cetvelHarita: law.cetvelHarita, law, art: a, paraIdx: pi, kwOn, fnMap: law.fn,
-            parasalSpans: pSpans[pi] || null,
-          });
-          if (fk != null && focusActive && fMap) {
-            const isHit = fMap[pi] && fMap[pi][0] === fk;
-            h = h.replace('<p class="', `<p class="${isHit ? 'is-focused ' : 'is-dimmed '}`);
-          }
-          return h;
-        }).join('');
+    const artBodyHtml = buildArticleBodyInner(curArtCtx);
 
     const ctTotal = (law.cetveller || []).length;
     const normTotal = law.arts.filter((x) => !x.cetvel).length;
@@ -3685,21 +4109,40 @@
           <div class="art-meta-row">
             <span>${counterText}${sonDegText ? ` · ${sonDegText}` : ''}</span>
             <span style="display:inline-flex;align-items:center;gap:2px;margin-left:auto">
+              <button class="btn btn-sm btn-ghost appear-btn" id="btn-appear" title="Okuma görünümü ve vurgu canlılığı (g)">Aa</button>
               <button class="btn btn-sm btn-ghost" id="btn-copy-art">${IC.copy} Kopyala</button>
               <button class="btn btn-sm btn-ghost" id="btn-add-link">${IC.link} Bağlantı</button>
               <button class="btn btn-sm btn-ghost" id="btn-add-note">${IC.note} Not</button>
             </span>
           </div>
         </div>
-        ${chips.length ? `<div class="art-connections"><div class="chip-row">${chips.join('')}</div></div>` : ''}
-        <div class="art-body${a.tabloBloklar ? ' has-table' : ''}" id="art-body">${artBodyHtml}</div>
+        ${(chips.length || fikraJumpHtml) ? `<div class="art-connections">${chips.length ? `<div class="chip-row">${chips.join('')}</div>` : ''}${fikraJumpHtml}</div>` : ''}
+        <div class="art-body${a.tabloBloklar ? ' has-table' : ''}${quizMode ? ' is-quiz' : ''}" id="art-body">${artBodyHtml}</div>
       </article>
       ${parasalHtml}
       ${manualLinksHtml}
       ${notesHtml}
       ${fnHtml}`;
 
-    if (fk != null && focusActive) {
+    updateReadProgress();
+
+    if (pendingScrollQuote) {
+      const want = norm(pendingScrollQuote.replace(/\s+/g, ' ').trim()).slice(0, 60);
+      pendingScrollQuote = '';
+      if (want.length >= 3) {
+        setTimeout(() => {
+          const body = $('#art-body');
+          if (!body) return;
+          const hlMatch = [...body.querySelectorAll('.ur,.ug,.uy,.um,.ut,.us,.uc')].find((el) => norm(el.textContent).includes(want));
+          const targetEl = hlMatch || [...body.querySelectorAll('.para')].find((el) => norm(el.textContent).includes(want));
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            targetEl.classList.add('is-pulse');
+            setTimeout(() => targetEl.classList.remove('is-pulse'), 1400);
+          }
+        }, 70);
+      }
+    } else if (fk != null && focusActive) {
       const foc = v.querySelector('.is-focused');
       if (foc) setTimeout(() => foc.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
     }
@@ -3729,6 +4172,7 @@
     $('#dk-conn').onclick = () => openConnectionsSheet(law, a);
     $('#dk-hist').onclick = () => openHistorySheet(law, a);
 
+    $('#btn-appear').onclick = openAppearanceSheet;
     $('#btn-copy-art').onclick = () => {
       const txt = `${trTitle(law.t)} — ${lbl}${a.title ? ' (' + a.title + ')' : ''}\n\n${a.paras.join('\n')}`;
       navigator.clipboard.writeText(txt).then(() => toast(a.cetvel ? 'Cetvel kopyalandı' : 'Madde kopyalandı'));
@@ -3738,6 +4182,30 @@
     $('#btn-add-note').onclick = () => openNoteEditor(law.f, a.k);
     if ($('#add-note-inline')) $('#add-note-inline').onclick = () => openNoteEditor(law.f, a.k);
     if ($('#open-ct-btn')) $('#open-ct-btn').onclick = () => openTocSheet(law, a.k, 'cetvel');
+    if ($('#btn-quiz')) {
+      $('#btn-quiz').onclick = () => {
+        quizMode = !quizMode;
+        const body = $('#art-body');
+        if (body) {
+          body.classList.toggle('is-quiz', quizMode);
+          if (!quizMode) body.querySelectorAll('.is-revealed').forEach((el) => el.classList.remove('is-revealed'));
+        }
+        const qb = $('#btn-quiz');
+        qb.classList.toggle('is-on', quizMode);
+        qb.setAttribute('aria-pressed', String(quizMode));
+        qb.innerHTML = `<b>${quizMode ? '👁' : '◌'}</b> ${quizMode ? 'Ezber Açık' : 'Ezber'}`;
+        toast(quizMode ? 'Ezber modu açık — vurgulara dokunarak açın' : 'Ezber modu kapatıldı');
+      };
+    }
+    if ($('#toggle-fj')) {
+      $('#toggle-fj').onclick = () => {
+        fikraStripOpen = !fikraStripOpen;
+        const st = $('#fikra-jump-strip');
+        if (st) st.hidden = !fikraStripOpen;
+        $('#toggle-fj').classList.toggle('is-on', fikraStripOpen);
+        $('#toggle-fj').setAttribute('aria-expanded', String(fikraStripOpen));
+      };
+    }
     if ($('#toggle-focus')) {
       $('#toggle-focus').onclick = () => {
         focusActive = !focusActive;
@@ -3763,6 +4231,26 @@
     };
 
     v.onclick = (e) => {
+      const fjBtn = e.target.closest('[data-fj-pi]');
+      if (fjBtn) {
+        const pi = parseInt(fjBtn.dataset.fjPi, 10);
+        const target = $('#art-body')?.querySelectorAll('.para')[pi];
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.remove('is-pulse');
+          void target.offsetWidth;
+          target.classList.add('is-pulse');
+          setTimeout(() => target.classList.remove('is-pulse'), 1400);
+        }
+        return;
+      }
+      if (quizMode && !getSelection().toString().trim()) {
+        const hlTap = e.target.closest('#art-body .ur, #art-body .ug, #art-body .uy, #art-body .um, #art-body .ut, #art-body .us, #art-body .uc');
+        if (hlTap && !e.target.closest('a.xref, sup.fn-ref')) {
+          hlTap.classList.toggle('is-revealed');
+          return;
+        }
+      }
       const py = e.target.closest('[data-pyil]');
       if (py) {
         localStorage.setItem('parasalYil', py.dataset.pyil);
@@ -3857,7 +4345,77 @@
     `<button class="sb-fmt" data-fmt="b" title="Kalın (renkle birleşir)"><b>B</b></button>` +
     `<button class="sb-fmt" data-fmt="it" title="İtalik (renkle birleşir)"><i>I</i></button>` +
     `<button data-c="0" title="Vurguyu kaldır">✕</button>` +
-    `<span class="sep"></span><button data-act="note" title="Seçili metne not ekle">${IC.note}</button><button data-act="copy" title="Kopyala">${IC.copy}</button>`;
+    `<span class="sep"></span><button data-act="note" title="Seçili metne not ekle">${IC.note}</button><button data-act="copy" title="Kopyala">${IC.copy}</button><button class="sb-done" data-act="done" title="Seçimi kapat (Esc)">✓</button>`;
+
+  function _rawCharOffsetInPara(paraEl, container, offset) {
+    try {
+      const r = document.createRange();
+      r.selectNodeContents(paraEl);
+      r.setEnd(container, offset);
+      return r.toString().length;
+    } catch {
+      return 0;
+    }
+  }
+
+  function _domPointAtOffset(paraEl, targetOff, isEnd) {
+    const walker = document.createTreeWalker(paraEl, NodeFilter.SHOW_TEXT);
+    let acc = 0, lastNode = null, node;
+    while ((node = walker.nextNode())) {
+      lastNode = node;
+      const len = node.nodeValue.length;
+      if (isEnd ? (acc + len >= targetOff) : (acc + len > targetOff)) {
+        return { node, offset: Math.max(0, Math.min(len, targetOff - acc)) };
+      }
+      acc += len;
+    }
+    if (lastNode) return { node: lastNode, offset: lastNode.nodeValue.length };
+    return { node: paraEl, offset: 0 };
+  }
+
+  function captureDomSelection(artBody, rangeOverride = null) {
+    if (!artBody) return null;
+    const sel = getSelection();
+    const range = rangeOverride || (sel && sel.rangeCount ? sel.getRangeAt(0) : null);
+    if (!range || range.collapsed) return null;
+    const startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const endEl = range.endContainer.nodeType === 1 ? range.endContainer : range.endContainer.parentElement;
+    const startPara = startEl && startEl.closest('.para');
+    const endPara = endEl && endEl.closest('.para');
+    if (!startPara || !endPara || !artBody.contains(startPara) || !artBody.contains(endPara)) return null;
+    const paras = [...artBody.querySelectorAll('.para')];
+    const startDomPi = paras.indexOf(startPara);
+    const endDomPi = paras.indexOf(endPara);
+    if (startDomPi < 0 || endDomPi < 0) return null;
+    return {
+      startDomPi,
+      startOff: _rawCharOffsetInPara(startPara, range.startContainer, range.startOffset),
+      endDomPi,
+      endOff: _rawCharOffsetInPara(endPara, range.endContainer, range.endOffset),
+      text: range.toString(),
+    };
+  }
+
+  function restoreDomSelection(artBody, snap) {
+    if (!artBody || !snap) return null;
+    const paras = artBody.querySelectorAll('.para');
+    const startPara = paras[snap.startDomPi];
+    const endPara = paras[snap.endDomPi];
+    if (!startPara || !endPara) return null;
+    try {
+      const sp = _domPointAtOffset(startPara, snap.startOff, false);
+      const ep = _domPointAtOffset(endPara, snap.endOff, true);
+      const range = document.createRange();
+      range.setStart(sp.node, sp.offset);
+      range.setEnd(ep.node, ep.offset);
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return range;
+    } catch {
+      return null;
+    }
+  }
 
   function _paraOffsetFromDom(paraEl, container, offset) {
     const walker = document.createTreeWalker(paraEl, NodeFilter.SHOW_TEXT);
@@ -3977,13 +4535,13 @@
     saveHl();
   }
 
-  function syncSelectionBarState(selText) {
+  function syncSelectionBarState(selText, domRange = null) {
     let activeR = '', activeB = false, activeIt = false;
     if (curLaw && curKey && selText) {
       const list = (hl[curLaw.f + '|' + curKey] || []).map(normHlItem).filter(Boolean);
       const ns = norm(selText.replace(/\s+/g, ' ').trim());
       if (ns) {
-        const occN = computeSelectionOccurrence(selText.split(/\r?\n+/)[0] || selText);
+        const occN = computeSelectionOccurrence(selText.split(/\r?\n+/)[0] || selText, domRange);
         for (const h of list) {
           const segs = h.m.includes('\n') ? h.m.split(/\r?\n+/).map((s) => norm(s.trim())).filter(Boolean) : [norm(h.m.trim())];
           const exactSame = norm(h.m.trim()) === ns;
@@ -4005,26 +4563,43 @@
     if (iBtn) iBtn.classList.toggle('is-on', activeIt);
   }
 
+  sb.onmousedown = (e) => {
+    if (e.target.closest('button')) e.preventDefault();
+  };
+
   sb.onpointerdown = (e) => {
     const b = e.target.closest('button');
     if (!b || !curLaw) return;
     e.preventDefault();
     const sel = getSelection();
-    const selText = sel.toString().trim();
+    const liveText = sel.toString().trim();
+    const liveRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+    const saved = (lastValidSel && lastValidSel.lawF === curLaw.f && lastValidSel.artK === curKey) ? lastValidSel : null;
+    const selText = liveText.length >= 2 ? liveText : (saved ? saved.text : '');
     if (selText.length < 2) return;
-    const domRange = sel.rangeCount ? sel.getRangeAt(0).cloneRange() : null;
+
+    if (b.dataset.act === 'done') {
+      sel.removeAllRanges();
+      lastValidSel = null;
+      sb.hidden = true;
+      return;
+    }
     if (b.dataset.act === 'copy') {
       navigator.clipboard.writeText(selText).then(() => toast('Seçim kopyalandı'));
-      sel.removeAllRanges();
-      sb.hidden = true;
       return;
     }
     if (b.dataset.act === 'note') {
       sel.removeAllRanges();
+      lastValidSel = null;
       sb.hidden = true;
       openNoteEditor(curLaw.f, curKey, selText.replace(/\s+/g, ' '));
       return;
     }
+
+    const artBody = $('#art-body');
+    const snap = (liveRange && captureDomSelection(artBody, liveRange)) || (saved && saved.snap) || null;
+    const domRange = liveRange || (snap ? restoreDomSelection(artBody, snap) : null);
+
     if (b.dataset.fmt === 'b') {
       applySelectionStyle(selText, { toggleB: true }, domRange);
     } else if (b.dataset.fmt === 'it') {
@@ -4036,16 +4611,32 @@
     } else {
       return;
     }
-    sel.removeAllRanges();
-    sb.hidden = true;
-    route();
+
+    restoringSelection = true;
+    refreshArticleBodyInPlace();
+    const restoredRange = snap ? restoreDomSelection($('#art-body'), snap) : null;
+    lastValidSel = { text: selText, snap, lawF: curLaw.f, artK: curKey };
+    syncSelectionBarState(selText, restoredRange);
+    sb.hidden = false;
+    requestAnimationFrame(() => { restoringSelection = false; });
   };
 
   document.addEventListener('selectionchange', () => {
-    const selText = getSelection().toString().trim();
-    const show = curView === 'a' && selText.length >= 2 && sheetRoot.hidden;
+    if (restoringSelection) return;
+    const sel = getSelection();
+    const selText = sel.toString().trim();
+    const artBody = $('#art-body');
+    const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+    const inArt = Boolean(range && artBody && artBody.contains(range.commonAncestorContainer));
+    const show = curView === 'a' && selText.length >= 2 && sheetRoot.hidden && (!artBody || inArt);
     sb.hidden = !show;
-    if (show) syncSelectionBarState(selText);
+    if (show && curLaw) {
+      const snap = captureDomSelection(artBody, range);
+      lastValidSel = { text: selText, snap, lawF: curLaw.f, artK: curKey };
+      syncSelectionBarState(selText, range);
+    } else if (!selText) {
+      lastValidSel = null;
+    }
   });
 
   // ---- Parasal Sınırlar, YDO Oranları & Hesaplayıcı Ekranı ----
@@ -4469,19 +5060,8 @@
     v.innerHTML = `
       <div class="setting-card">
         <h3>Görünüm ve Okuma</h3>
-        <p class="setting-desc">Göz yormayan tema ve yazı boyutu ayarları.</p>
-        <div class="seg-group" id="theme-seg" style="margin-bottom:10px">
-          ${[['auto', 'Sistem'], ['light', 'Kâğıt'], ['sepia', 'Sepya'], ['dark', 'Gece']].map(([k, l]) =>
-            `<button class="btn${c.theme === k ? ' is-on' : ''}" data-th="${k}">${l}</button>`).join('')}
-        </div>
-        <div class="seg-group" style="margin-bottom:10px">
-          <button class="btn" id="fs-down">A−</button>
-          <button class="btn" id="fs-val" disabled style="opacity:.8">${c.fontSize}px</button>
-          <button class="btn" id="fs-up">A+</button>
-        </div>
-        <button class="btn${c.kwOn ? ' is-on' : ''}" id="kw-toggle" style="width:100%">
-          Hukuki kavram renklendirmesi: ${c.kwOn ? 'Açık' : 'Kapalı'}
-        </button>
+        <p class="setting-desc">Göz yormayan tema, yazı tipi, satır aralığı ve vurgu canlılığı ayarları.</p>
+        <div id="settings-appear">${buildAppearanceControlsHtml(c, false)}</div>
       </div>
 
       <div class="setting-card">
@@ -4580,28 +5160,7 @@
       };
     }
 
-    $('#theme-seg').onclick = (e) => {
-      const b = e.target.closest('[data-th]');
-      if (!b) return;
-      localStorage.setItem('theme', b.dataset.th);
-      applyPrefs();
-      $('#theme-seg').querySelectorAll('button').forEach((x) => x.classList.toggle('is-on', x === b));
-    };
-    const setFs = (n) => {
-      const v_ = Math.max(14, Math.min(24, n));
-      localStorage.setItem('fontSize', String(v_));
-      applyPrefs();
-      $('#fs-val').textContent = v_ + 'px';
-    };
-    $('#fs-down').onclick = () => setFs(cfg().fontSize - 1);
-    $('#fs-up').onclick = () => setFs(cfg().fontSize + 1);
-    $('#kw-toggle').onclick = () => {
-      const next = !cfg().kwOn;
-      localStorage.setItem('kwOn', next ? '1' : '0');
-      $('#kw-toggle').classList.toggle('is-on', next);
-      $('#kw-toggle').textContent = `Hukuki kavram renklendirmesi: ${next ? 'Açık' : 'Kapalı'}`;
-      toast(next ? 'Kavram renklendirmesi açıldı' : 'Kavram renklendirmesi kapatıldı');
-    };
+    bindAppearanceControls($('#settings-appear'));
     $('#parasal-toggle').onclick = () => {
       const next = !cfg().parasalOn;
       localStorage.setItem('parasalOn', next ? '1' : '0');
@@ -4732,8 +5291,17 @@
   async function route() {
     closeSheet();
     scrollTo(0, 0);
+    lastValidSel = null;
+    sb.hidden = true;
     v.onclick = v.oninput = v.ontouchstart = v.ontouchend = null;
     const { segs, q, fk, tab } = parseHash();
+    const isArt = segs[0] === 'l' && segs[1] && segs[2];
+    if (!isArt) {
+      curArtCtx = null;
+      quizMode = false;
+      const bar = $('#read-prog');
+      if (bar) { bar.hidden = true; bar.style.width = '0%'; }
+    }
     if (segs[0] === 'ayar') return renderSettings();
     if (segs[0] === 'defter') return renderNotebook();
     if (segs[0] === 'parasal') {
@@ -4765,13 +5333,23 @@
       openQuickJump();
       return;
     }
-    if (e.key === 'Escape' && !sheetRoot.hidden) {
-      e.preventDefault();
-      closeSheet();
-      return;
+    if (e.key === 'Escape') {
+      if (!sheetRoot.hidden) {
+        e.preventDefault();
+        closeSheet();
+        return;
+      }
+      if (!sb.hidden) {
+        e.preventDefault();
+        getSelection().removeAllRanges();
+        lastValidSel = null;
+        sb.hidden = true;
+        return;
+      }
     }
     if (typing || !sheetRoot.hidden) return;
     if (e.key === '/') { e.preventDefault(); openQuickJump(); }
+    else if (e.key === '?') { e.preventDefault(); openShortcutsSheet(); }
     else if (e.key === 'P') {
       e.preventDefault();
       location.hash = (curLaw && (curView === 'a' || curView === 'l')) ? '#/parasal/' + encodeURIComponent(curLaw.no) : '#/parasal';
@@ -4788,7 +5366,12 @@
         else if (e.key === 'l' || e.key === 'a') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
         else if (e.key === 'L') openManualLinkSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
         else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);
-        else if (e.key === 'p') {
+        else if (e.key === 'g') openAppearanceSheet();
+        else if (e.key === 'e') {
+          const qb = $('#btn-quiz');
+          if (qb && !qb.hidden) qb.click();
+          else toast('Bu maddede henüz vurgu yok');
+        } else if (e.key === 'p') {
           const next = !cfg().parasalOn;
           localStorage.setItem('parasalOn', next ? '1' : '0');
           toast(next ? 'Parasal sınır gösterimi açıldı' : 'Parasal sınır gösterimi kapatıldı');
