@@ -32,7 +32,7 @@
   // Çekirdek kanunların yürürlükten kalkmış selef kanunları (Eski TCK, BK, HUMK, CMUK, MK, TTK, İş)
   const CORE_OLD_NOS = new Set(['765', '818', '1086', '1412', '743', '6762', '1475']);
 
-  const APP_V = 'v24';
+  const APP_V = 'v26';
 
   const getJSON = (k, def) => { try { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ?? def; } catch { return def; } };
   const setJSON = (k, val) => { try { localStorage.setItem(k, JSON.stringify(val)); } catch {} };
@@ -59,6 +59,9 @@
   let kGoc = getJSON('kGoc', {});
   let recents = getJSON('recents', []);
   let catalog = getJSON('catalog', []);
+  let histIndex = getJSON('histIndex', null);
+  let histSha = getJSON('histSha', {});
+  let histSyncedThisSession = false;
   let curArtCtx = null;
   let lastValidSel = null;
   let restoringSelection = false;
@@ -72,6 +75,7 @@
   const saveNotes = () => setJSON('notes', notes);
   const saveLinks = () => setJSON('links', links);
   const saveKGoc = () => setJSON('kGoc', kGoc);
+  const saveHistSha = () => setJSON('histSha', histSha);
 
   // ---- Zengin Vurgu & Renk Eşlemesi (k betiği ile birebir uyumlu) ----
   const HL_COLOR_NORM = { r: 'r', k: 'r', g: 'g', y: 'y', s: 'y', m: 'm', t: 't', c: 't' };
@@ -1529,6 +1533,7 @@
 
   // ---- Katalog, Varsayılan Paket & İsteğe Bağlı (On-Demand) İndirme ----
   async function fetchCatalog(silent = false) {
+    if (!navigator.onLine) return null;
     const { repo, br } = cfg();
     const url = `https://raw.githubusercontent.com/${repo}/${br}/indeks.json`;
     try {
@@ -1618,11 +1623,18 @@
   let catalogSyncedThisSession = false;
 
   async function ensureDefaultBundle() {
+    if (!navigator.onLine) return;
     if (bgSyncState && bgSyncState.running) return;
     await refreshMeta();
     // İlk açılışta veya varsayılan çekirdek paket henüz kurulmadıysa arka planda sadece çekirdek paketi indir
     const alreadyInit = localStorage.getItem('coreInitV3') === '1';
-    if (alreadyInit && ALL_META.length >= 15) return;
+    if (alreadyInit && ALL_META.length >= 15) {
+      if (!histSyncedThisSession && Object.keys(histSha).length < 20) {
+        histSyncedThisSession = true;
+        syncHistories(null).catch(() => {});
+      }
+      return;
+    }
     const docs = catalog.length ? catalog : (await fetchCatalog(true));
     if (!docs || !docs.length) return;
     const bundle = docs.filter(isDefaultBundleDoc);
@@ -1640,12 +1652,20 @@
       toast(`Varsayılan paket hazır (${res.ok} belge)`);
       if (curView === 'h' && !($('#fq') && $('#fq').value.trim())) renderHome();
     }
+    if (!histSyncedThisSession && navigator.onLine && Object.keys(histSha).length < 20) {
+      histSyncedThisSession = true;
+      syncHistories(null).catch(() => {});
+    }
   }
 
   async function loadLaw(slug, autoDownload = true) {
     if (PARSED_CACHE.has(slug)) return PARSED_CACHE.get(slug);
     let rec = await getF(slug);
     if (!rec && autoDownload) {
+      if (!navigator.onLine) {
+        toast('Çevrimdışı: Bu belge cihazda indirili değil');
+        return null;
+      }
       if (!catalog.length) await fetchCatalog(true);
       const catItem = catalog.find((x) => x.k === slug);
       try {
@@ -1867,7 +1887,13 @@
       ].join('');
       const alertBox = $('#pwa-diag-alert');
       if (alertBox) { alertBox.hidden = true; alertBox.innerHTML = ''; }
-      fetch('manifest.webmanifest', { cache: 'no-store' }).then(async (res) => {
+      if (!navigator.onLine) {
+        const mEl = $('#pwa-diag-manifest');
+        if (mEl) {
+          mEl.className = 'pwa-diag-item is-ok';
+          mEl.textContent = '✓ Çevrimdışı hazır';
+        }
+      } else fetch('manifest.webmanifest', { cache: 'no-store' }).then(async (res) => {
         const mEl = $('#pwa-diag-manifest');
         const aEl = $('#pwa-diag-alert');
         if (!mEl) return;
@@ -2985,6 +3011,7 @@
         }
       } catch { /* ignore */ }
     }
+    if (!navigator.onLine) return null;
     const { repo, br } = cfg();
     const url = `https://raw.githubusercontent.com/${repo}/${br}/kanunlar/${encodeURIComponent(slug)}/tarihce.json`;
     try {
@@ -2999,6 +3026,8 @@
       const data = await res.json();
       if (data && typeof data === 'object' && data.maddeler) {
         TARIHCE_CACHE.set(slug, data);
+        histSha[slug] = data.source_sha256 || String(data.generated_at || Date.now());
+        saveHistSha();
         try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(data) })); } catch { /* ignore */ }
         return data;
       }
@@ -3016,6 +3045,487 @@
     }
   }
 
+  async function fetchHistoryIndex(silent = true) {
+    if (!navigator.onLine) return histIndex;
+    const { repo, br } = cfg();
+    const url = `https://raw.githubusercontent.com/${repo}/${br}/tarihce-indeks.json`;
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && data.laws && typeof data.laws === 'object') {
+        histIndex = data;
+        setJSON('histIndex', data);
+        return data;
+      }
+    } catch (e) {
+      if (!silent) toast('Tarihçe indeksi alınamadı: ' + e.message);
+    }
+    return histIndex;
+  }
+
+  async function syncHistories(targetSlugs = null, onProgress = null) {
+    if (!navigator.onLine) return { total: 0, ok: 0, err: 0 };
+    const idx = await fetchHistoryIndex(true);
+    if (!idx || !idx.laws) return { total: 0, ok: 0, err: 0 };
+    const allSlugs = Object.keys(idx.laws);
+    const candidates = targetSlugs
+      ? allSlugs.filter((s) => targetSlugs.includes(s))
+      : allSlugs;
+    const todo = [];
+    for (const slug of candidates) {
+      const remoteSha = idx.laws[slug] && idx.laws[slug].sha256;
+      const hasSha = remoteSha && histSha[slug] === remoteSha;
+      if (hasSha) {
+        try {
+          const rec = await getF('__hist__:' + slug);
+          if (rec && rec.md) continue;
+        } catch { /* indirmeye ekle */ }
+      }
+      todo.push(slug);
+    }
+    if (!todo.length) return { total: 0, ok: 0, err: 0 };
+    const { repo, br } = cfg();
+    let done = 0, err = 0;
+    const queue = [...todo];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (queue.length) {
+        const slug = queue.shift();
+        const url = `https://raw.githubusercontent.com/${repo}/${br}/kanunlar/${encodeURIComponent(slug)}/tarihce.json`;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data && typeof data === 'object' && data.maddeler) {
+            TARIHCE_CACHE.set(slug, data);
+            await dbTx('f', 'readwrite', (s) => s.put({ k: '__hist__:' + slug, md: JSON.stringify(data) }));
+            histSha[slug] = (idx.laws[slug] && idx.laws[slug].sha256) || data.source_sha256 || String(data.generated_at || Date.now());
+          } else {
+            err++;
+          }
+        } catch {
+          err++;
+        }
+        done++;
+        if (onProgress) onProgress(done, todo.length, err);
+      }
+    }));
+    saveHistSha();
+    return { total: todo.length, ok: done - err, err };
+  }
+
+  // ---- Türkçe Mevzuat Fark (Diff) Motoru ----
+  const HIST_STOP_WORDS = new Set([
+    've', 'veya', 'ile', 'bir', 'bu', 'da', 'de', 'icin', 'gibi', 'olan', 'olarak',
+    'gore', 'kadar', 'halinde', 'madde', 'maddenin', 'fikra', 'fikrasinda', 'fikrasinin',
+    'kanun', 'kanunun', 'ise', 'daha', 'her', 'su', 'o', 'ki', 'en', 'ya', 'yahut', 'ancak',
+  ]);
+  const _diffFoldTr = (s) => norm(String(s || ''))
+    .replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u')
+    .replace(/['’‘`´]/g, '');
+
+  function _diffNormWord(w) {
+    return _diffFoldTr(w).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  }
+
+  function _tokenizeWithSep(str) {
+    const out = [];
+    const rx = /([\p{L}\p{N}]+(?:['’‘-][\p{L}\p{N}]+)*)/gu;
+    let last = 0;
+    let m;
+    while ((m = rx.exec(str))) {
+      if (m.index > last) out.push({ raw: str.slice(last, m.index), norm: '', isWord: false });
+      out.push({ raw: m[0], norm: _diffNormWord(m[0]), isWord: true });
+      last = rx.lastIndex;
+    }
+    if (last < str.length) out.push({ raw: str.slice(last), norm: '', isWord: false });
+    return out;
+  }
+
+  function _buildCurrentRef(paras) {
+    const curParas = [];
+    for (const raw of (paras || [])) {
+      let s = String(raw || '')
+        .replace(/\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/gi, ' ')
+        .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, '')
+        .replace(/\[\d+\]/g, '')
+        .replace(/^(?:(?:Ek|Geçici|Mükerrer)\s+)?Madde\s+\d+(?:\/[a-zçğıöşü]+)?\s*[-–—.:]?\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!s) continue;
+      const tokens = _tokenizeWithSep(s);
+      const words = [];
+      const contentSet = new Set();
+      for (const tok of tokens) {
+        if (tok.isWord && tok.norm) {
+          words.push(tok.norm);
+          if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) contentSet.add(tok.norm);
+        }
+      }
+      const fm = s.match(/^\((\d+)\)/);
+      curParas.push({ text: s, tokens, words, contentSet, fikraNo: fm ? fm[1] : '' });
+    }
+    const curFikraGroups = [];
+    for (let i = 0; i < curParas.length; i++) {
+      if (!curParas[i].fikraNo) continue;
+      let j = i + 1;
+      while (j < curParas.length && /^(?:[a-zçğıöşü]\)|\d+[.)-])/.test(curParas[j].text)) j++;
+      if (j > i + 1) {
+        const joined = curParas.slice(i, j).map((x) => x.text).join('\n');
+        const tokens = _tokenizeWithSep(joined);
+        const words = [];
+        const contentSet = new Set();
+        for (const tok of tokens) {
+          if (tok.isWord && tok.norm) {
+            words.push(tok.norm);
+            if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) contentSet.add(tok.norm);
+          }
+        }
+        curFikraGroups.push({ text: joined, tokens, words, contentSet, fikraNo: curParas[i].fikraNo });
+      }
+    }
+    const curFullNorm = curParas.map((p) => p.words.join(' ')).join(' ');
+    return { curParas, curFikraGroups, curFullNorm };
+  }
+
+  function _splitStatutePreamble(rawText) {
+    const rawLines = String(rawText || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
+    // Tek başına kalan "(3)" veya “ (3) satırlarını izleyen paragrafla birleştir
+    const lines = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      if (/^[“"]?\(\d+(?:\/[a-zçğıöşü]+)?\)$/.test(rawLines[i]) && i + 1 < rawLines.length) {
+        lines.push(`${rawLines[i]} ${rawLines[i + 1]}`);
+        i++;
+      } else {
+        lines.push(rawLines[i]);
+      }
+    }
+    if (!lines.length) return { kind: 'body', preamble: '', bodyParas: [] };
+    const isAmHead = /^MADDE\s+\d+\s*[-–—.]/i.test(lines[0]);
+    if (isAmHead && lines.length >= 2 && /(?:değiştirilmiştir|eklenmiştir|yeniden düzenlenmiştir|kaldırılmıştır|teselsül|eklenmiş|değiştirilmiş)/i.test(lines[0])) {
+      return { kind: 'body', preamble: lines[0], bodyParas: lines.slice(1) };
+    }
+    if (isAmHead) {
+      const full = lines.join(' ');
+      if (/yürürlükten\s+kaldırılmıştır/i.test(full) && !/[“"][^“”"]{4,}[”"]/.test(full)) {
+        return { kind: 'notice', preamble: full, bodyParas: [] };
+      }
+      if (/(?:ibaresi|ibareleri|ibaresinden|cümlesi|kelimesi|sözcüğü|şeklinde\s+değiştirilmiştir|çıkarılmıştır|eklenmiştir)/i.test(full) && /[“"][^“”"]{2,}[”"]/.test(full)) {
+        return { kind: 'inline_quotes', text: full };
+      }
+    }
+    return { kind: 'body', preamble: '', bodyParas: lines };
+  }
+
+  function _lcsAlign(oldWords, curWords) {
+    const m = oldWords.length;
+    const n = curWords.length;
+    const oldMatched = new Uint8Array(m);
+    const curMatched = new Uint8Array(n);
+    if (!m || !n) return { oldMatched, curMatched, ops: null };
+
+    if (m * n > 250000) {
+      // Büyük metinler için hızlı O(m+n) bigram + kelime frekansı yedeği
+      const curBi = new Set();
+      const curCnt = new Map();
+      for (let j = 0; j < n; j++) {
+        const w = curWords[j];
+        curCnt.set(w, (curCnt.get(w) || 0) + 1);
+        if (j + 1 < n) curBi.add(w + '\x00' + curWords[j + 1]);
+      }
+      for (let i = 0; i < m; i++) {
+        const w = oldWords[i];
+        const biOk = (i + 1 < m && curBi.has(w + '\x00' + oldWords[i + 1])) ||
+          (i > 0 && curBi.has(oldWords[i - 1] + '\x00' + w));
+        const rem = curCnt.get(w) || 0;
+        if (biOk && rem > 0) {
+          oldMatched[i] = 1;
+          curCnt.set(w, rem - 1);
+        }
+      }
+      return { oldMatched, curMatched, ops: null };
+    }
+
+    const stride = n + 1;
+    const dp = new Int32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      const ow = oldWords[i];
+      const row = i * stride;
+      const next = (i + 1) * stride;
+      for (let j = n - 1; j >= 0; j--) {
+        if (ow === curWords[j]) dp[row + j] = dp[next + j + 1] + 1;
+        else dp[row + j] = dp[next + j] >= dp[row + j + 1] ? dp[next + j] : dp[row + j + 1];
+      }
+    }
+    const ops = [];
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (oldWords[i] === curWords[j]) {
+        oldMatched[i] = 1;
+        curMatched[j] = 1;
+        ops.push({ type: 'eq', oi: i, ci: j });
+        i++; j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + j + 1]) {
+        ops.push({ type: 'del', oi: i });
+        i++;
+      } else {
+        ops.push({ type: 'ins', ci: j });
+        j++;
+      }
+    }
+    while (i < m) { ops.push({ type: 'del', oi: i }); i++; }
+    while (j < n) { ops.push({ type: 'ins', ci: j }); j++; }
+    return { oldMatched, curMatched, ops };
+  }
+
+  function _semanticCleanup(oldWords, oldMatched) {
+    const m = oldWords.length;
+    let i = 0;
+    while (i < m) {
+      if (oldMatched[i] !== 1) { i++; continue; }
+      let j = i;
+      while (j < m && oldMatched[j] === 1) j++;
+      const runLen = j - i;
+      const boundedLeft = i > 0 && oldMatched[i - 1] === 0;
+      const boundedRight = j < m && oldMatched[j] === 0;
+      if (boundedLeft && boundedRight) {
+        let allTrivial = runLen === 1;
+        if (!allTrivial && runLen <= 2) {
+          allTrivial = true;
+          for (let k = i; k < j; k++) {
+            const w = oldWords[k];
+            if (w.length > 2 && !HIST_STOP_WORDS.has(w)) { allTrivial = false; break; }
+          }
+        }
+        if (allTrivial) {
+          for (let k = i; k < j; k++) oldMatched[k] = 0;
+        }
+      }
+      i = j;
+    }
+  }
+
+  function _diffBodyPara(paraRaw, curRef) {
+    let leadQ = '', trailQ = '';
+    let work = String(paraRaw || '');
+    if (/^[“"]/.test(work)) { leadQ = work[0]; work = work.slice(1); }
+    if (/[”"]$/.test(work) && work.length > 0) { trailQ = work[work.length - 1]; work = work.slice(0, -1); }
+    let headPrefix = '';
+    const hm = work.match(/^((?:(?:Ek|Geçici|Mükerrer)\s+)?Madde\s+\d+(?:\/[a-zçğıöşü]+)?\s*[-–—.:]?\s*)/i);
+    if (hm) {
+      headPrefix = hm[1];
+      work = work.slice(headPrefix.length);
+    }
+    const tokens = _tokenizeWithSep(work);
+    const oldWords = [];
+    const oldWordTokIdx = [];
+    const oldContentSet = new Set();
+    for (let t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (tok.isWord && tok.norm) {
+        oldWords.push(tok.norm);
+        oldWordTokIdx.push(t);
+        if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) oldContentSet.add(tok.norm);
+      }
+    }
+    const totalWords = oldWords.length;
+    if (!totalWords) {
+      return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched: new Uint8Array(0), bestCand: null, ops: null, diffWords: 0, totalWords: 0 };
+    }
+    const fm = work.match(/^\((\d+)\)/);
+    const fikraNo = fm ? fm[1] : '';
+    const cands = [...curRef.curParas, ...curRef.curFikraGroups];
+    if (!cands.length) {
+      return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched: new Uint8Array(totalWords), bestCand: null, ops: null, diffWords: totalWords, totalWords };
+    }
+    let bestCand = null, bestScore = 0, bestOverlap = 0;
+    for (const c of cands) {
+      let overlap = 0;
+      for (const w of oldContentSet) if (c.contentSet.has(w)) overlap++;
+      const denom = Math.max(1, Math.min(oldContentSet.size, c.contentSet.size));
+      let score = overlap / denom;
+      if (fikraNo && c.fikraNo === fikraNo) score += 0.08;
+      if (score > bestScore || (score === bestScore && overlap > bestOverlap)) {
+        bestScore = score;
+        bestOverlap = overlap;
+        bestCand = c;
+      }
+    }
+    if (!bestCand || (bestScore < 0.14 && bestOverlap < 3)) {
+      return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched: new Uint8Array(totalWords), bestCand: null, ops: null, diffWords: totalWords, totalWords };
+    }
+    const { oldMatched, ops } = _lcsAlign(oldWords, bestCand.words);
+    _semanticCleanup(oldWords, oldMatched);
+    let diffWords = 0;
+    for (let i = 0; i < totalWords; i++) if (oldMatched[i] === 0) diffWords++;
+    return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched, bestCand, ops, diffWords, totalWords };
+  }
+
+  function _renderInlineQuotesHtml(text, curRef) {
+    const rx = /([“"])([^“”"]{2,})([”"])/g;
+    let out = '', last = 0, m, diffWords = 0, totalWords = 0;
+    while ((m = rx.exec(text))) {
+      if (m.index > last) out += `<span class="hist-preamble">${esc(text.slice(last, m.index))}</span>`;
+      const inner = m[2];
+      const normPhrase = _tokenizeWithSep(inner).filter((t) => t.isWord && t.norm).map((t) => t.norm).join(' ');
+      const wc = normPhrase ? normPhrase.split(' ').length : 0;
+      totalWords += wc;
+      const found = Boolean(normPhrase && curRef.curFullNorm.includes(normPhrase));
+      if (found) {
+        out += `${esc(m[1])}<span class="hist-diff-kept">${esc(inner)}</span>${esc(m[3])}`;
+      } else {
+        diffWords += wc;
+        out += `${esc(m[1])}<mark class="hist-diff-del">${esc(inner)}</mark>${esc(m[3])}`;
+      }
+      last = rx.lastIndex;
+    }
+    if (last < text.length) out += `<span class="hist-preamble">${esc(text.slice(last))}</span>`;
+    return { html: `<p>${out}</p>`, diffWords, totalWords };
+  }
+
+  function _renderDiffText(rawText, curRef, mode = 'diff') {
+    const split = _splitStatutePreamble(rawText);
+    if (split.kind === 'notice') {
+      return {
+        html: `<p class="hist-preamble">${esc(split.preamble)}</p>`,
+        diffWords: 0,
+        totalWords: 0,
+        diffPct: 0,
+        isNotice: true,
+      };
+    }
+    if (split.kind === 'inline_quotes') {
+      if (mode === 'plain') {
+        return { html: `<p>${esc(split.text)}</p>`, diffWords: 0, totalWords: 0, diffPct: 0, isNotice: false };
+      }
+      const qRes = _renderInlineQuotesHtml(split.text, curRef);
+      return {
+        html: qRes.html,
+        diffWords: qRes.diffWords,
+        totalWords: qRes.totalWords,
+        diffPct: qRes.totalWords ? Math.round((qRes.diffWords / qRes.totalWords) * 100) : 0,
+        isNotice: false,
+      };
+    }
+
+    const parts = [];
+    let diffWords = 0, totalWords = 0;
+    const hasInlinePre = Boolean(
+      split.preamble &&
+      /(?:ibaresi|ibareleri|ibaresinden|cümlesi|kelimesi|sözcüğü|şeklinde\s+değiştirilmiştir|çıkarılmıştır|eklenmiştir)/i.test(split.preamble) &&
+      /[“"][^“”"]{2,}[”"]/.test(split.preamble)
+    );
+    if (split.preamble) {
+      if (mode !== 'plain' && hasInlinePre) {
+        const pq = _renderInlineQuotesHtml(split.preamble, curRef);
+        parts.push(pq.html);
+        diffWords += pq.diffWords;
+        totalWords += pq.totalWords;
+      } else {
+        parts.push(`<p class="hist-preamble">${esc(split.preamble)}</p>`);
+      }
+    }
+    if (mode === 'plain') {
+      for (const p of split.bodyParas) parts.push(`<p>${esc(p)}</p>`);
+      return { html: parts.join(''), diffWords: 0, totalWords: 0, diffPct: 0, isNotice: false };
+    }
+
+    for (const para of split.bodyParas) {
+      const res = _diffBodyPara(para, curRef);
+      diffWords += res.diffWords;
+      totalWords += res.totalWords;
+      const prefixHtml = esc(res.leadQ + res.headPrefix);
+      const suffixHtml = esc(res.trailQ);
+
+      if (!res.totalWords) {
+        parts.push(`<p>${esc(para)}</p>`);
+        continue;
+      }
+      if (mode === 'compare' && res.ops && res.bestCand) {
+        const curTokIdx = [];
+        for (let t = 0; t < res.bestCand.tokens.length; t++) {
+          if (res.bestCand.tokens[t].isWord && res.bestCand.tokens[t].norm) curTokIdx.push(t);
+        }
+        let html = '';
+        let prevOldTok = 0;
+        let delBuf = '';
+        let insBuf = '';
+        const flush = () => {
+          if (delBuf) { html += `<del class="hist-diff-del">${esc(delBuf)}</del>`; delBuf = ''; }
+          if (insBuf) { html += `<ins class="hist-diff-ins">${esc(insBuf)}</ins>`; insBuf = ''; }
+        };
+        let prevCurTok = 0;
+        for (const op of res.ops) {
+          if (op.type === 'eq') {
+            flush();
+            const ot = res.oldWordTokIdx[op.oi];
+            for (let x = prevOldTok; x <= ot; x++) html += esc(res.tokens[x].raw);
+            prevOldTok = ot + 1;
+            prevCurTok = curTokIdx[op.ci] + 1;
+          } else if (op.type === 'del') {
+            const ot = res.oldWordTokIdx[op.oi];
+            if (!delBuf) {
+              for (let x = prevOldTok; x < ot; x++) html += esc(res.tokens[x].raw);
+            } else {
+              for (let x = prevOldTok; x < ot; x++) delBuf += res.tokens[x].raw;
+            }
+            delBuf += res.tokens[ot].raw;
+            prevOldTok = ot + 1;
+          } else if (op.type === 'ins') {
+            const ct = curTokIdx[op.ci];
+            if (insBuf) {
+              for (let x = prevCurTok; x < ct; x++) insBuf += res.bestCand.tokens[x].raw;
+            }
+            insBuf += res.bestCand.tokens[ct].raw;
+            prevCurTok = ct + 1;
+          }
+        }
+        flush();
+        for (let x = prevOldTok; x < res.tokens.length; x++) html += esc(res.tokens[x].raw);
+        parts.push(`<p>${prefixHtml}${html}${suffixHtml}</p>`);
+        continue;
+      }
+
+      if (mode === 'compare' && !res.bestCand) {
+        parts.push(`<p>${prefixHtml}<del class="hist-diff-del">${esc(res.tokens.map((t) => t.raw).join(''))}</del>${suffixHtml}</p>`);
+        continue;
+      }
+
+      // Default 'diff' mode: contiguous <mark class="hist-diff-del"> runs across differing words & inner punctuation/spaces
+      const tokDiff = new Uint8Array(res.tokens.length);
+      for (let i = 0; i < res.oldWordTokIdx.length; i++) {
+        if (res.oldMatched[i] === 0) tokDiff[res.oldWordTokIdx[i]] = 1;
+      }
+      // Mark separator tokens strictly between two differing words so marker stroke is continuous
+      for (let i = 0; i < res.oldWordTokIdx.length - 1; i++) {
+        if (res.oldMatched[i] === 0 && res.oldMatched[i + 1] === 0) {
+          for (let x = res.oldWordTokIdx[i] + 1; x < res.oldWordTokIdx[i + 1]; x++) tokDiff[x] = 1;
+        }
+      }
+      let html = '';
+      let ti = 0;
+      while (ti < res.tokens.length) {
+        const isD = tokDiff[ti] === 1;
+        let tj = ti;
+        let seg = '';
+        while (tj < res.tokens.length && (tokDiff[tj] === 1) === isD) {
+          seg += res.tokens[tj].raw;
+          tj++;
+        }
+        html += isD ? `<mark class="hist-diff-del">${esc(seg)}</mark>` : esc(seg);
+        ti = tj;
+      }
+      parts.push(`<p>${prefixHtml}${html}${suffixHtml}</p>`);
+    }
+    return {
+      html: parts.join(''),
+      diffWords,
+      totalWords,
+      diffPct: totalWords ? Math.round((diffWords / totalWords) * 100) : 0,
+      isNotice: false,
+    };
+  }
+
   function openHistorySheet(law, a) {
     const inlineNotes = [];
     const nRx = /\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/g;
@@ -3026,22 +3536,157 @@
     const fns = a.fns.filter((n) => law.fn[n]);
     const oldTexts = law.eski.flatMap((md) => eski(md, a.k));
     const tbl = degisiklikTablosu(law.raw, a.k);
+    const curRef = _buildCurrentRef(a.paras);
+
     let histData = TARIHCE_CACHE.get(law.f);
     if (histData && histData.missing) histData = null;
     let histLoading = !TARIHCE_CACHE.has(law.f) && !law.mulga;
     let tab = (histData || oldTexts.length || histLoading) ? 'gecmis' : 'madde';
+
+    let sortDesc = true;
+    let onlyAym = false;
+    let globalDiffMode = 'diff';
+    const expandedIds = new Set();
+    let autoExpandedDone = false;
+    const cardModeMap = new Map();
+    const diffCache = new Map();
+
+    const extractTrIso = (str) => {
+      const m = String(str || '').match(/(\d{1,2})[./](\d{1,2})[./](\d{4})/);
+      if (!m) return '';
+      return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    };
+
+    const previewSnippet = (txt, maxLen = 112) => {
+      const s = String(txt || '').replace(/\s+/g, ' ').trim();
+      return s.length > maxLen ? s.slice(0, maxLen).trim() + '…' : s;
+    };
+
+    const buildEntries = () => {
+      const tm = histData && histData.maddeler ? histData.maddeler[a.k] : null;
+      const list = [];
+      if (tm && Array.isArray(tm.olaylar)) {
+        tm.olaylar.forEach((ev, idx) => {
+          const iso = String(ev.tarih || '');
+          const dt = _isoToTr(iso);
+          if (ev.tur === 'aym') {
+            const meta = [];
+            if (ev.sonuc) meta.push(ev.sonuc);
+            if (ev.rg_tarihi) meta.push(`RG: ${_isoToTr(ev.rg_tarihi)}${ev.rg_sayisi ? '/' + ev.rg_sayisi : ''}`);
+            if (ev.erteleme) meta.push(`Erteleme: ${ev.erteleme}`);
+            if (ev.dayanak) meta.push(`Anayasa m. ${ev.dayanak}`);
+            list.push({
+              id: `aym-${idx}-${ev.esas_no || ''}`,
+              kind: 'aym',
+              isoDate: iso,
+              origIdx: idx,
+              rank: 2,
+              displayDate: dt,
+              badge: 'AYM İPTAL',
+              badgeCls: 'badge-aym',
+              title: `E.${ev.esas_no || '?'} · K.${ev.karar_no || '?'}`,
+              preview: previewSnippet(meta.join(' · ') || ev.onceki_metin || ev.konu || ''),
+              mainText: ev.onceki_metin || '',
+              meta,
+              konu: ev.konu || '',
+              url: ev.url || '',
+              oldSource: ev.onceki_kaynak || 'Önceki TBMM metni',
+            });
+          } else {
+            const lbl = ev.etiket || (ev.kanun_no ? `${ev.kanun_no} sayılı Kanun` : 'Değişiklik');
+            list.push({
+              id: `deg-${idx}-${ev.kanun_no || ''}`,
+              kind: 'deg',
+              isoDate: iso,
+              origIdx: idx,
+              rank: 2,
+              displayDate: dt,
+              badge: (ev.islem || 'Değişiklik').toLocaleUpperCase('tr'),
+              badgeCls: 'badge-deg',
+              title: lbl,
+              preview: previewSnippet(ev.metin || 'Arşivden metin çekilemedi'),
+              mainText: ev.metin || '',
+              meta: [],
+              konu: '',
+              url: ev.url || '',
+              oldSource: '',
+            });
+          }
+        });
+      }
+      oldTexts.forEach(([b, t], idx) => {
+        const iso = extractTrIso(b);
+        list.push({
+          id: `mulga-${idx}`,
+          kind: 'mulga',
+          isoDate: iso,
+          origIdx: idx,
+          rank: iso ? 2 : 1,
+          displayDate: iso ? _isoToTr(iso) : '',
+          badge: 'UYAP MÜLGA',
+          badgeCls: 'badge-mulga',
+          title: b || 'Eski Metin',
+          preview: previewSnippet(t),
+          mainText: t || '',
+          meta: [],
+          konu: '',
+          url: '',
+          oldSource: '',
+        });
+      });
+      if (tm && tm.ilk && tm.ilk.metin) {
+        const iso = String(tm.ilk.tarih || '');
+        list.push({
+          id: 'ilk-0',
+          kind: 'ilk',
+          isoDate: iso,
+          origIdx: -1,
+          rank: 0,
+          displayDate: _isoToTr(iso),
+          badge: 'İLK METİN',
+          badgeCls: 'badge-ilk',
+          title: 'TBMM Kabul Metni',
+          preview: previewSnippet(tm.ilk.metin),
+          mainText: tm.ilk.metin,
+          meta: [],
+          konu: '',
+          url: '',
+          oldSource: '',
+        });
+      }
+
+      list.sort((x, y) => {
+        if (x.kind === 'ilk' || y.kind === 'ilk') {
+          if (x.kind === y.kind) return 0;
+          return sortDesc ? (x.kind === 'ilk' ? 1 : -1) : (x.kind === 'ilk' ? -1 : 1);
+        }
+        if (x.isoDate && y.isoDate && x.isoDate !== y.isoDate) {
+          return sortDesc ? y.isoDate.localeCompare(x.isoDate) : x.isoDate.localeCompare(y.isoDate);
+        }
+        if (x.isoDate !== y.isoDate) {
+          if (!x.isoDate) return sortDesc ? 1 : -1;
+          return sortDesc ? -1 : 1;
+        }
+        if (x.rank !== y.rank) return sortDesc ? y.rank - x.rank : x.rank - y.rank;
+        return sortDesc ? y.origIdx - x.origIdx : x.origIdx - y.origIdx;
+      });
+      return list;
+    };
+
+    const getDiff = (entry, mode) => {
+      if (!entry.mainText) return null;
+      const key = `${entry.id}:${mode}`;
+      if (diffCache.has(key)) return diffCache.get(key);
+      const res = _renderDiffText(entry.mainText, curRef, mode);
+      diffCache.set(key, res);
+      return res;
+    };
 
     const gecmisCount = () => {
       const tm = histData && histData.maddeler ? histData.maddeler[a.k] : null;
       const evN = tm ? ((tm.ilk ? 1 : 0) + (tm.olaylar ? tm.olaylar.length : 0)) : 0;
       return evN + oldTexts.length;
     };
-
-    const renderTextParas = (txt) => String(txt || '')
-      .split(/\n+/)
-      .filter((x) => x.trim())
-      .map((x) => `<p>${esc(x)}</p>`)
-      .join('');
 
     openSheet({
       title: `Tarihçe · ${etiket(a.k, law)}`,
@@ -3080,106 +3725,176 @@
               pane.innerHTML = '<div class="hist-loading">TBMM ve AYM geçmiş metinleri yükleniyor…</div>';
               return;
             }
-            const tm = histData && histData.maddeler ? histData.maddeler[a.k] : null;
-            const cards = [];
-
-            if (tm && tm.ilk && tm.ilk.metin) {
-              cards.push(`
-                <article class="hist-card is-ilk">
-                  <div class="hist-card-hd">
-                    <span class="hist-badge badge-ilk">İLK METİN</span>
-                    <span class="hist-date">${esc(_isoToTr(tm.ilk.tarih))}</span>
-                    <span class="hist-src">TBMM Kabul Metni</span>
-                  </div>
-                  <div class="hist-card-body">${renderTextParas(tm.ilk.metin)}</div>
-                </article>`);
+            const allEntries = buildEntries();
+            if (!autoExpandedDone && allEntries.length) {
+              expandedIds.add(allEntries[0].id);
+              autoExpandedDone = true;
             }
+            const aymTotal = allEntries.filter((x) => x.kind === 'aym').length;
+            const visibleEntries = onlyAym ? allEntries.filter((x) => x.kind === 'aym') : allEntries;
+            const allExpanded = visibleEntries.length > 0 && visibleEntries.every((x) => expandedIds.has(x.id));
 
-            if (tm && Array.isArray(tm.olaylar)) {
-              for (const ev of tm.olaylar) {
-                const dt = _isoToTr(ev.tarih);
-                if (ev.tur === 'aym') {
-                  const meta = [];
-                  if (ev.sonuc) meta.push(ev.sonuc);
-                  if (ev.rg_tarihi) meta.push(`RG: ${_isoToTr(ev.rg_tarihi)}${ev.rg_sayisi ? '/' + ev.rg_sayisi : ''}`);
-                  if (ev.erteleme) meta.push(`Erteleme: ${ev.erteleme}`);
-                  if (ev.dayanak) meta.push(`Anayasa m. ${ev.dayanak}`);
-                  const oldBox = ev.onceki_metin
-                    ? `<div class="hist-aym-old">
-                        <div class="hist-aym-old-hd">İptal Edilen Eski Metin <span>${esc(ev.onceki_kaynak || 'Önceki TBMM metni')}</span></div>
-                        <div class="hist-aym-old-body">${renderTextParas(ev.onceki_metin)}</div>
-                      </div>`
-                    : '';
-                  const konuBox = ev.konu
-                    ? `<div class="hist-aym-konu">${esc(ev.konu)}</div>`
-                    : '';
-                  const linkBox = ev.url
-                    ? `<a class="hist-ext-link" href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">AYM Kararını Aç ↗</a>`
-                    : '';
-                  cards.push(`
-                    <article class="hist-card is-aym">
-                      <div class="hist-card-hd">
-                        <span class="hist-badge badge-aym">AYM İPTAL</span>
-                        <span class="hist-date">${esc(dt)}</span>
-                        <span class="hist-ek">E.${esc(ev.esas_no || '?')} · K.${esc(ev.karar_no || '?')}</span>
-                      </div>
-                      ${meta.length ? `<div class="hist-aym-meta">${esc(meta.join(' · '))}</div>` : ''}
-                      ${oldBox}
-                      ${konuBox}
-                      ${linkBox}
-                    </article>`);
+            const controlsHtml = allEntries.length
+              ? `<div class="hist-controls">
+                  <button type="button" class="hist-ctrl-btn" id="hist-sort-btn">${sortDesc ? '↓ Güncel → Eski' : '↑ Eski → Güncel'}</button>
+                  ${aymTotal > 0 ? `<button type="button" class="hist-ctrl-btn is-aym${onlyAym ? ' is-on' : ''}" id="hist-aym-btn">AYM (${aymTotal})</button>` : ''}
+                  <button type="button" class="hist-ctrl-btn is-diff${globalDiffMode !== 'plain' ? ' is-on' : ''}" id="hist-diff-btn">Fark Vurgusu</button>
+                  <button type="button" class="hist-ctrl-btn" id="hist-exp-all">${allExpanded ? 'Daralt' : 'Tümünü Aç'}</button>
+                </div>`
+              : '';
+
+            const cardsHtml = visibleEntries.map((entry) => {
+              const isOpen = expandedIds.has(entry.id);
+              const cardMode = cardModeMap.get(entry.id) || globalDiffMode;
+              // Fark istatistik rozeti yalnızca kart açıkken veya önbellekte zaten hesaplıysa gösterilir (sıfır başlangıç maliyeti)
+              const cachedStat = diffCache.get(`${entry.id}:diff`) || diffCache.get(`${entry.id}:compare`);
+              const diffRes = isOpen ? getDiff(entry, cardMode) : cachedStat;
+              let statPill = '';
+              if (diffRes && !diffRes.isNotice && diffRes.totalWords > 0) {
+                if (diffRes.diffWords === 0) {
+                  statPill = `<span class="hist-stat-pill is-same">Güncel metinle aynı ✓</span>`;
                 } else {
-                  const lbl = ev.etiket || (ev.kanun_no ? `${ev.kanun_no} sayılı Kanun` : 'Değişiklik');
-                  const bodyHtml = ev.metin
-                    ? renderTextParas(ev.metin)
-                    : `<p class="hist-muted">Bu değişiklik metni arşivden çekilemedi.${ev.url ? ` <a href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">TBMM'de aç ↗</a>` : ''}</p>`;
-                  cards.push(`
-                    <article class="hist-card is-deg">
-                      <div class="hist-card-hd">
-                        <span class="hist-badge badge-deg">${esc((ev.islem || 'Değişiklik').toLocaleUpperCase('tr'))}</span>
-                        <span class="hist-date">${esc(dt)}</span>
-                        <span class="hist-ek">${esc(lbl)}</span>
-                      </div>
-                      <div class="hist-card-body">${bodyHtml}</div>
-                      ${ev.url ? `<a class="hist-ext-link" href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">Değiştiren Kanunu TBMM'de Gör ↗</a>` : ''}
-                    </article>`);
+                  statPill = `<span class="hist-stat-pill is-diff">%${diffRes.diffPct} farklı</span>`;
                 }
               }
-            }
 
-            for (const [b, t] of oldTexts) {
-              cards.push(`
-                <article class="hist-card is-mulga">
+              const clsKind = entry.kind === 'aym' ? 'is-aym' : (entry.kind === 'ilk' ? 'is-ilk' : (entry.kind === 'mulga' ? 'is-mulga' : 'is-deg'));
+              let panelHtml = '';
+              if (isOpen) {
+                const showTools = Boolean(entry.mainText && !(diffRes && diffRes.isNotice));
+                const toolsHtml = showTools
+                  ? `<div class="hist-card-tools">
+                      <div class="hist-mode-seg" role="group" aria-label="Karşılaştırma kipi">
+                        <button type="button" class="hist-mode-btn${cardMode === 'diff' ? ' is-on' : ''}" data-hmode="diff" data-hid="${esc(entry.id)}">Farklar</button>
+                        <button type="button" class="hist-mode-btn${cardMode === 'compare' ? ' is-on' : ''}" data-hmode="compare" data-hid="${esc(entry.id)}">+/- Kıyasla</button>
+                        <button type="button" class="hist-mode-btn${cardMode === 'plain' ? ' is-on' : ''}" data-hmode="plain" data-hid="${esc(entry.id)}">Düz</button>
+                      </div>
+                      ${cardMode !== 'plain' ? `<span class="hist-diff-legend">${cardMode === 'compare' ? 'Kırmızı: eski · Yeşil: güncel' : 'Kırmızı: şimdiki metinden farklı'}</span>` : ''}
+                      <button type="button" class="hist-copy-btn" data-hcopy="${esc(entry.id)}">Kopyala</button>
+                    </div>`
+                  : '';
+
+                if (entry.kind === 'aym') {
+                  const oldBox = entry.mainText
+                    ? `<div class="hist-aym-old">
+                        <div class="hist-aym-old-hd">İptal Edilen Eski Metin <span>${esc(entry.oldSource)}</span></div>
+                        <div class="hist-aym-old-body">${diffRes ? diffRes.html : ''}</div>
+                      </div>`
+                    : '';
+                  panelHtml = `<div class="hist-card-panel">
+                    ${toolsHtml}
+                    ${entry.meta.length ? `<div class="hist-aym-meta">${esc(entry.meta.join(' · '))}</div>` : ''}
+                    ${oldBox}
+                    ${entry.konu ? `<div class="hist-aym-konu">${esc(entry.konu)}</div>` : ''}
+                    ${entry.url ? `<a class="hist-ext-link" href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">AYM Kararını Aç ↗</a>` : ''}
+                  </div>`;
+                } else {
+                  const bodyContent = entry.mainText
+                    ? (diffRes ? diffRes.html : '')
+                    : `<p class="hist-muted">Bu değişiklik metni arşivden çekilemedi.${entry.url ? ` <a href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">TBMM'de aç ↗</a>` : ''}</p>`;
+                  panelHtml = `<div class="hist-card-panel">
+                    ${toolsHtml}
+                    <div class="hist-card-body">${bodyContent}</div>
+                    ${entry.url ? `<a class="hist-ext-link" href="${esc(entry.url)}" target="_blank" rel="noopener noreferrer">Değiştiren Kanunu TBMM'de Gör ↗</a>` : ''}
+                  </div>`;
+                }
+              }
+
+              return `<article class="hist-card ${clsKind}${isOpen ? ' is-open' : ''}" data-hid="${esc(entry.id)}">
+                <button type="button" class="hist-card-hd-btn" data-htoggle="${esc(entry.id)}" aria-expanded="${isOpen ? 'true' : 'false'}">
                   <div class="hist-card-hd">
-                    <span class="hist-badge badge-mulga">UYAP MÜLGA</span>
-                    <span class="hist-ek">${esc(b || 'Eski Metin')}</span>
+                    <span class="hist-badge ${entry.badgeCls}">${esc(entry.badge)}</span>
+                    ${entry.displayDate ? `<span class="hist-date">${esc(entry.displayDate)}</span>` : ''}
+                    <span class="hist-ek">${esc(entry.title)}</span>
+                    ${statPill}
+                    <span class="hist-chev" aria-hidden="true">${isOpen ? '▾' : '▸'}</span>
                   </div>
-                  <div class="hist-card-body">${renderTextParas(t)}</div>
-                </article>`);
-            }
+                  ${!isOpen && entry.preview ? `<div class="hist-preview">${esc(entry.preview)}</div>` : ''}
+                </button>
+                ${panelHtml}
+              </article>`;
+            });
 
-            let htmlOut = renderTbmmBar();
-            if (cards.length) {
-              htmlOut += `<div class="hist-timeline">${cards.join('')}</div>`;
+            let htmlOut = renderTbmmBar() + controlsHtml;
+            if (visibleEntries.length) {
+              htmlOut += `<div class="hist-timeline">${cardsHtml.join('')}</div>`;
+            } else if (onlyAym && allEntries.length) {
+              htmlOut += `<div class="hist-empty">Bu maddede AYM iptal kararı bulunmuyor.</div>`;
             } else if (histData && histData.tbmm && !inlineNotes.length) {
               htmlOut += `<div class="hist-empty">Bu madde ilk kabul edildiği tarihten bu yana değişmemiştir.</div>`;
+            } else if (!histData && !oldTexts.length && !navigator.onLine) {
+              htmlOut += `<div class="hist-empty">Çevrimdışı mod — bu kanunun TBMM/AYM tarihçesi cihazda henüz kayıtlı değil. Çevrimiçi olduğunuzda Ayarlar’dan <strong>Tarihçeleri Çevrimdışı İndir</strong> ile kaydedebilirsiniz.</div>`;
             } else {
               htmlOut += `<div class="hist-empty">Bu madde için henüz TBMM/AYM geçmiş metin kaydı bulunamadı.
                 <div style="margin-top:8px"><button type="button" class="btn btn-sm" id="hist-refresh">↻ GitHub'dan Kontrol Et</button></div>
               </div>`;
             }
             pane.innerHTML = htmlOut;
+
             const refBtn = $('#hist-refresh', pane);
             if (refBtn) {
               refBtn.onclick = async () => {
+                if (!navigator.onLine) { toast('Çevrimdışı: Güncelleme için internet gerekli'); return; }
                 histLoading = true;
+                diffCache.clear();
                 draw();
                 histData = await loadLawHistory(law, true);
                 histLoading = false;
+                autoExpandedDone = false;
+                expandedIds.clear();
                 draw();
               };
             }
+            const sortBtn = $('#hist-sort-btn', pane);
+            if (sortBtn) sortBtn.onclick = () => { sortDesc = !sortDesc; draw(); };
+            const aymBtn = $('#hist-aym-btn', pane);
+            if (aymBtn) aymBtn.onclick = () => { onlyAym = !onlyAym; draw(); };
+            const diffBtn = $('#hist-diff-btn', pane);
+            if (diffBtn) {
+              diffBtn.onclick = () => {
+                globalDiffMode = globalDiffMode === 'plain' ? 'diff' : 'plain';
+                cardModeMap.clear();
+                draw();
+              };
+            }
+            const expBtn = $('#hist-exp-all', pane);
+            if (expBtn) {
+              expBtn.onclick = () => {
+                if (allExpanded) {
+                  visibleEntries.forEach((x) => expandedIds.delete(x.id));
+                } else {
+                  visibleEntries.forEach((x) => expandedIds.add(x.id));
+                }
+                draw();
+              };
+            }
+            pane.onclick = (e) => {
+              const tBtn = e.target.closest('[data-htoggle]');
+              if (tBtn) {
+                const id = tBtn.dataset.htoggle;
+                if (expandedIds.has(id)) expandedIds.delete(id);
+                else expandedIds.add(id);
+                draw();
+                return;
+              }
+              const mBtn = e.target.closest('[data-hmode]');
+              if (mBtn) {
+                cardModeMap.set(mBtn.dataset.hid, mBtn.dataset.hmode);
+                draw();
+                return;
+              }
+              const cBtn = e.target.closest('[data-hcopy]');
+              if (cBtn) {
+                const found = allEntries.find((x) => x.id === cBtn.dataset.hcopy);
+                if (found && found.mainText) {
+                  navigator.clipboard?.writeText(found.mainText)
+                    .then(() => toast('Sürüm metni kopyalandı'))
+                    .catch(() => toast('Kopyalanamadı'));
+                }
+              }
+            };
           } else if (tab === 'madde') {
+            pane.onclick = null;
             let h = '';
             if (inlineNotes.length) {
               h += '<div class="sec-label">Madde İçi Değişiklik Kayıtları</div><div class="card-list">' +
@@ -3196,6 +3911,7 @@
             }
             pane.innerHTML = h || '<p style="color:var(--mut)">Bu madde için değişiklik kaydı bulunamadı.</p>';
           } else {
+            pane.onclick = null;
             if (!tbl.hepsi.length) {
               pane.innerHTML = '<p style="color:var(--mut)">Bu belgede yürürlük/değişiklik tablosu bulunamadı.</p>';
               return;
@@ -3792,6 +4508,7 @@
       <div id="home-top"></div>
       <div class="tabs" id="home-tabs">
         <button class="tab-btn${homeTab === 'all' ? ' is-on' : ''}" data-ht="all">Tümü</button>
+        <button class="tab-btn${homeTab === 'offline' ? ' is-on' : ''}" data-ht="offline">Cihazda (${offlineCount})</button>
         <button class="tab-btn${homeTab === 'kanun' ? ' is-on' : ''}" data-ht="kanun">Kanun (${kanunCount})</button>
         <button class="tab-btn${homeTab === 'cbk' ? ' is-on' : ''}" data-ht="cbk">CBK/KHK (${cbkCount})</button>
         <button class="tab-btn${homeTab === 'mulga' ? ' is-on' : ''}" data-ht="mulga">Mülga (${mulgaCount})</button>
@@ -3866,7 +4583,8 @@
 
       // Sekme filtresi
       let pool = docs;
-      if (homeTab === 'kanun') pool = docs.filter((x) => x.type === 'KANUN' && !x.mulga);
+      if (homeTab === 'offline') pool = docs.filter((x) => x.offline);
+      else if (homeTab === 'kanun') pool = docs.filter((x) => x.type === 'KANUN' && !x.mulga);
       else if (homeTab === 'cbk') pool = docs.filter((x) => x.type === 'CB_KARARNAME' || x.type === 'KHK');
       else if (homeTab === 'mulga') pool = docs.filter((x) => x.mulga || x.type === 'MULGA');
       else if (!raw) pool = docs.filter((x) => !x.mulga); // Tümü sekmesinde aramasızken aktif kanun + CBK/KHK önde
@@ -3882,7 +4600,7 @@
         return toks.every((t) => hay.includes(t));
       });
 
-      if (raw) {
+      if (raw || (!navigator.onLine && homeTab === 'all')) {
         filtered.sort((a, b) => (a.mulga ? 1 : 0) - (b.mulga ? 1 : 0) || (b.offline ? 1 : 0) - (a.offline ? 1 : 0));
       }
 
@@ -5345,7 +6063,7 @@
       <div class="setting-card">
         <h3>Çevrimdışı Paket & Depo</h3>
         <p class="setting-desc">
-          Cihazda: <b>${kanunC}</b> kanun · <b>${cbkC}</b> CBK/KHK · <b>${mulgaC}</b> mülga/eski (~${mb} MB)<br>
+          Cihazda: <b>${kanunC}</b> kanun · <b>${cbkC}</b> CBK/KHK · <b>${mulgaC}</b> mülga · <b>${Object.keys(histSha).length}</b> tarihçe (~${mb} MB)<br>
           Katalog: <b>${catalog.length}</b> belge (eksik olanlar tıklandığında anlık indirilir)
         </p>
         <div style="display:grid;gap:8px;margin-bottom:10px">
@@ -5356,6 +6074,7 @@
           <button class="btn btn-primary" id="sync-core">Varsayılan Paketi Güncelle</button>
           <button class="btn" id="prune-core">Arşivi Sadeleştir</button>
         </div>
+        <button class="btn btn-sm" id="sync-hist" style="width:100%;margin-bottom:8px">Tarihçeleri Çevrimdışı İndir (TBMM &amp; AYM)</button>
         <button class="btn btn-ghost btn-sm" id="sync-all" style="width:100%">Tüm Depoyu Çevrimdışı İndir (${catalog.length || '1200+'} belge)</button>
         <div class="progress-bar" id="pg-wrap" hidden><div class="progress-fill" id="pg-fill"></div></div>
         <p id="lg" class="setting-desc" style="margin:8px 0 0"></p>
@@ -5443,6 +6162,7 @@
     $('#open-parasal-btn').onclick = () => { location.hash = '#/parasal'; };
 
     const runSync = async (onlyCore) => {
+      if (!navigator.onLine) { toast('Çevrimdışı: Güncelleme için internet gerekli'); return; }
       const repo = $('#rp').value.trim();
       const br = $('#br').value.trim() || 'main';
       if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) { $('#lg').textContent = 'Depo adı “kullanici/depo” biçiminde olmalı.'; return; }
@@ -5458,35 +6178,65 @@
 
       const targetDocs = onlyCore ? docs.filter(isDefaultBundleDoc) : docs;
       const res = await syncDocs(targetDocs, (done, total, err) => {
-        pgFill.style.width = Math.round((done / total) * 100) + '%';
+        pgFill.style.width = Math.round((done / total) * 80) + '%';
         lg(`İndiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
+      });
+      lg('TBMM & AYM tarihçeleri kontrol ediliyor…');
+      const hRes = await syncHistories(onlyCore ? targetDocs.map((d) => d.k) : null, (done, total, err) => {
+        pgFill.style.width = (80 + Math.round((done / total) * 20)) + '%';
+        lg(`Tarihçeler indiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
       });
       pgFill.style.width = '100%';
       if (onlyCore && res.err === 0) localStorage.setItem('coreInitV3', '1');
-      if (res.total === 0) {
-        lg('Seçili paket zaten güncel ✓');
+      if (res.total === 0 && hRes.total === 0) {
+        lg('Seçili paket ve tarihçeler zaten güncel ✓');
         toast('Her şey güncel');
       } else {
-        lg(`Tamamlandı: ${res.ok} belge güncellendi${res.err ? `, ${res.err} hata` : ''} ✓`);
-        toast(`${res.ok} belge güncellendi`);
+        lg(`Tamamlandı: ${res.ok} belge · ${hRes.ok} tarihçe güncellendi${(res.err + hRes.err) ? `, ${res.err + hRes.err} hata` : ''} ✓`);
+        toast(`${res.ok} belge · ${hRes.ok} tarihçe güncellendi`);
       }
       renderSettings();
     };
 
     $('#sync-core').onclick = () => runSync(true);
     $('#sync-all').onclick = () => runSync(false);
+    $('#sync-hist').onclick = async () => {
+      if (!navigator.onLine) { toast('Çevrimdışı: İndirmek için internet gerekli'); return; }
+      const pgWrap = $('#pg-wrap'), pgFill = $('#pg-fill');
+      const lg = (t) => { $('#lg').textContent = t; };
+      pgWrap.hidden = false; pgFill.style.width = '8%';
+      lg('Tarihçe indeksi alınıyor…');
+      const hRes = await syncHistories(null, (done, total, err) => {
+        pgFill.style.width = Math.round((done / total) * 100) + '%';
+        lg(`Tarihçeler indiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
+      });
+      pgFill.style.width = '100%';
+      if (hRes.total === 0) {
+        lg('Tüm TBMM/AYM tarihçeleri zaten cihazda güncel ✓');
+        toast('Tarihçeler güncel');
+      } else {
+        lg(`Tamamlandı: ${hRes.ok} tarihçe çevrimdışı kaydedildi${hRes.err ? `, ${hRes.err} hata` : ''} ✓`);
+        toast(`${hRes.ok} tarihçe kaydedildi`);
+      }
+      renderSettings();
+    };
 
     $('#prune-core').onclick = async () => {
       await refreshMeta();
       let removed = 0;
+      let histChanged = false;
       for (const m of ALL_META) {
         if (m.k.startsWith('yerel-')) continue;
         if (!isDefaultBundleDoc(m)) {
           await deleteDoc(m.k);
+          try { await dbTx('f', 'readwrite', (f) => f.delete('__hist__:' + m.k)); } catch { /* ignore */ }
+          TARIHCE_CACHE.delete(m.k);
+          if (m.k in histSha) { delete histSha[m.k]; histChanged = true; }
           PARSED_CACHE.delete(m.k);
           removed++;
         }
       }
+      if (histChanged) saveHistSha();
       await refreshMeta();
       toast(removed ? `${removed} ek belge temizlendi; çekirdek paket korundu` : 'Arşiv zaten sade ✓');
       renderSettings();
@@ -5647,7 +6397,24 @@
     }
   });
 
+  const updateOnlineUi = () => {
+    const pill = $('#offline-pill');
+    if (pill) pill.hidden = navigator.onLine;
+  };
+  window.addEventListener('offline', () => {
+    updateOnlineUi();
+    toast('Çevrimdışı mod — cihazdaki belgeler kullanıma hazır');
+    if (curView === 'h') renderHome();
+    else if (curView === 's') renderSettings();
+  });
+  window.addEventListener('online', () => {
+    updateOnlineUi();
+    toast('İnternet bağlantısı geri geldi');
+    if (curView === 's') updatePwaUi();
+  });
+
   window.addEventListener('hashchange', route);
+  updateOnlineUi();
   route();
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);

@@ -2421,13 +2421,233 @@ mark.nhl {
 }
 .hist-ek, .hist-src {
   font: 600 12.5px/1.3 var(--font-ui);
-  color: var(--tx);
+  color: var(--ink);
+}
+.hist-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.hist-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ln-s);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 600 11.5px/1.2 var(--font-ui);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.hist-ctrl-btn:hover { border-color: var(--ac); color: var(--ac); }
+.hist-ctrl-btn.is-on {
+  border-color: var(--ac);
+  background: var(--ac-soft);
+  color: var(--ac);
+}
+.hist-ctrl-btn.is-aym.is-on {
+  border-color: rgba(217, 70, 70, 0.65);
+  background: rgba(217, 70, 70, 0.14);
+  color: #e05252;
+}
+.hist-ctrl-btn.is-diff.is-on {
+  border-color: rgba(217, 70, 70, 0.55);
+  background: rgba(217, 70, 70, 0.12);
+  color: #d94646;
+}
+.hist-card-hd-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  display: block;
+}
+.hist-card-hd-btn .hist-card-hd {
+  margin-bottom: 0;
+  justify-content: flex-start;
+}
+.hist-card-hd-btn:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.hist-stat-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 10.5px/1.35 var(--font-ui);
+  background: var(--surface-2);
+  color: var(--mut);
+}
+.hist-stat-pill.is-diff {
+  background: rgba(217, 70, 70, 0.14);
+  color: #c93232;
+}
+.hist-stat-pill.is-same {
+  background: rgba(46, 139, 87, 0.14);
+  color: #268452;
+}
+:root[data-theme="dark"] .hist-stat-pill.is-diff { color: #ff8e88; }
+:root[data-theme="dark"] .hist-stat-pill.is-same { color: #67d79d; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) .hist-stat-pill.is-diff { color: #ff8e88; }
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) .hist-stat-pill.is-same { color: #67d79d; }
+}
+.hist-chev {
+  margin-left: auto;
+  font: 700 13px/1 var(--font-ui);
+  color: var(--mut);
+  padding-left: 4px;
+}
+.hist-preview {
+  margin-top: 5px;
+  font: 400 12.5px/1.4 var(--font-ui);
+  color: var(--mut);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hist-card-panel {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ln);
+}
+.hist-card-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 8px;
+}
+.hist-mode-seg {
+  display: inline-flex;
+  border: 1px solid var(--ln-s);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.hist-mode-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  font: 600 11px/1.2 var(--font-ui);
+  color: var(--mut);
+  cursor: pointer;
+}
+.hist-mode-btn + .hist-mode-btn { border-left: 1px solid var(--ln); }
+.hist-mode-btn.is-on {
+  background: var(--surface);
+  color: var(--ac);
+}
+.hist-diff-legend {
+  font: 500 11px/1.2 var(--font-ui);
+  color: var(--mut);
+}
+.hist-copy-btn {
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ln-s);
+  background: var(--surface);
+  color: var(--ink-2);
+  font: 600 11px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+.hist-copy-btn:hover { border-color: var(--ac); color: var(--ac); }
+.hist-preamble {
+  margin: 0 0 7px !important;
+  font: 500 12.5px/1.5 var(--font-ui) !important;
+  font-style: italic;
+  color: var(--mut) !important;
+}
+mark.hist-diff-del,
+del.hist-diff-del {
+  background: rgba(220, 53, 69, 0.19);
+  color: #8f1823;
+  border-bottom: 1.5px solid rgba(220, 53, 69, 0.58);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: none;
+}
+del.hist-diff-del {
+  text-decoration: line-through;
+  text-decoration-color: rgba(200, 35, 51, 0.65);
+}
+ins.hist-diff-ins {
+  background: rgba(40, 167, 69, 0.17);
+  color: #145c2c;
+  border-bottom: 1.5px solid rgba(40, 167, 69, 0.58);
+  border-radius: 3px;
+  padding: 0 2px;
+  text-decoration: none;
+}
+.hist-diff-kept {
+  border-bottom: 1.5px solid rgba(40, 167, 69, 0.45);
+  border-radius: 2px;
+  padding: 0 1px;
+  color: var(--ink);
+}
+:root[data-theme="dark"] mark.hist-diff-del,
+:root[data-theme="dark"] del.hist-diff-del {
+  background: rgba(255, 92, 102, 0.25);
+  color: #ffd3d6;
+  border-bottom-color: rgba(255, 110, 120, 0.72);
+}
+:root[data-theme="dark"] ins.hist-diff-ins {
+  background: rgba(72, 214, 142, 0.20);
+  color: #c8f7de;
+  border-bottom-color: rgba(72, 214, 142, 0.65);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) mark.hist-diff-del,
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) del.hist-diff-del {
+    background: rgba(255, 92, 102, 0.25);
+    color: #ffd3d6;
+    border-bottom-color: rgba(255, 110, 120, 0.72);
+  }
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) ins.hist-diff-ins {
+    background: rgba(72, 214, 142, 0.20);
+    color: #c8f7de;
+    border-bottom-color: rgba(72, 214, 142, 0.65);
+  }
+}
+.offline-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 700 10.5px/1.2 var(--font-ui);
+  letter-spacing: 0.02em;
+  background: rgba(217, 138, 28, 0.18);
+  color: #a16207;
+  border: 1px solid rgba(217, 138, 28, 0.42);
+  white-space: nowrap;
+}
+.offline-pill[hidden] { display: none; }
+:root[data-theme="dark"] .offline-pill {
+  color: #f5c96b;
+  border-color: rgba(245, 201, 107, 0.42);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) .offline-pill {
+    color: #f5c96b;
+    border-color: rgba(245, 201, 107, 0.42);
+  }
 }
 .hist-card-body p {
   margin: 0 0 6px;
   font-size: 14px;
   line-height: 1.55;
-  color: var(--tx);
+  color: var(--ink);
 }
 .hist-card-body p:last-child { margin-bottom: 0; }
 .hist-muted { color: var(--mut) !important; font-style: italic; }
@@ -2494,7 +2714,7 @@ mark.nhl {
   border-radius: 8px;
   border: 1px solid var(--ln-s);
   background: var(--surface);
-  color: var(--tx);
+  color: var(--ink);
   font: 600 12px/1.2 var(--font-ui);
   cursor: pointer;
 }
@@ -2515,7 +2735,7 @@ mark.nhl {
   border-radius: 7px;
   border: 1px solid var(--ln-s);
   background: var(--surface);
-  color: var(--tx);
+  color: var(--ink);
   font: 600 12.5px/1 var(--font-ui);
 }
 .ntp-chk input { accent-color: var(--ac); }
@@ -2526,6 +2746,7 @@ mark.nhl {
   .tab-btn { font-size: 12px; padding: 7px 6px; }
   .note-tbl { font-size: 12.5px; }
   .note-tbl thead th, .note-tbl tbody td { padding: 7px 8px; }
+  .hist-copy-btn { margin-left: 0; }
 }
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }

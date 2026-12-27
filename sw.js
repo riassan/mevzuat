@@ -1,11 +1,12 @@
-const CACHE = 'mevzuat-v16';
+const CACHE = 'mevzuat-v17';
+const FONT_CACHE = 'mevzuat-fonts-v1';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=25',
-  'parser.js?v=25',
-  'parasal.js?v=25',
-  'app.js?v=25',
+  'styles.css?v=26',
+  'parser.js?v=26',
+  'parasal.js?v=26',
+  'app.js?v=26',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',
@@ -31,7 +32,9 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(
+        keys.filter((k) => k !== CACHE && k !== FONT_CACHE).map((k) => caches.delete(k))
+      ))
       .then(() => self.clients.claim())
   );
 });
@@ -44,6 +47,30 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
   const url = new URL(req.url);
+
+  // Google Fonts: cache-first in FONT_CACHE so offline loads never stall or throw errors
+  if (req.method === 'GET' && (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com')) {
+    e.respondWith(
+      caches.open(FONT_CACHE).then((c) =>
+        c.match(req).then((hit) => {
+          if (hit) return hit;
+          return fetch(req)
+            .then((res) => {
+              if (res && (res.ok || res.type === 'opaque')) c.put(req, res.clone());
+              return res;
+            })
+            .catch(() => {
+              if (url.hostname === 'fonts.googleapis.com') {
+                return new Response('', { status: 200, headers: { 'Content-Type': 'text/css' } });
+              }
+              return new Response('', { status: 504 });
+            });
+        })
+      )
+    );
+    return;
+  }
+
   if (url.origin !== location.origin || req.method !== 'GET') return;
 
   // sw.js ve manifest.webmanifest tarayıcı/WebAPK tarafından doğrudan alınsın (bayat önbellek önlenir)
@@ -51,7 +78,7 @@ self.addEventListener('fetch', (e) => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      Promise.race([fetch(new Request(req.url, { cache: 'no-cache' })), timeout(4000)])
+      Promise.race([fetch(new Request(req.url, { cache: 'no-cache' })), timeout(2200)])
         .then((res) => {
           if (res && res.ok && res.type === 'basic' && !res.redirected) {
             const c1 = res.clone();
@@ -60,7 +87,11 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => caches.match('index.html').then((r) => r || caches.match('./')))
+        .catch(() =>
+          caches.match('index.html')
+            .then((r) => r || caches.match('./'))
+            .then((r) => r || caches.match(req, { ignoreSearch: true }))
+        )
     );
     return;
   }
