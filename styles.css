@@ -2350,6 +2350,18 @@ mark.nhl {
 }
 
 /* TBMM / AYM Geçmiş Halleri Zaman Çizelgesi */
+#hist-pane {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+.hist-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
 .hist-tbmm-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2361,11 +2373,18 @@ mark.nhl {
   border-radius: 10px;
   background: var(--surface-2);
   border: 1px solid var(--ln);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .hist-tbmm-link {
+  flex: 1 1 200px;
+  min-width: 0;
   color: var(--ac);
   font: 600 12.5px/1.35 var(--font-ui);
   text-decoration: none;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-tbmm-link:hover { text-decoration: underline; }
 .hist-loading, .hist-empty {
@@ -2375,10 +2394,16 @@ mark.nhl {
   color: var(--mut);
   font: 500 13.5px/1.5 var(--font-ui);
   text-align: center;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 .hist-timeline {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
   border-left: 2px solid var(--ln-s);
   padding-left: 12px;
   margin-left: 4px;
@@ -2390,6 +2415,10 @@ mark.nhl {
   background: var(--surface);
   border: 1px solid var(--ln);
   border-left: 3px solid var(--ln-s);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 .hist-card.is-ilk { border-left-color: #2e8b57; }
 .hist-card.is-deg { border-left-color: var(--ac); }
@@ -2402,6 +2431,8 @@ mark.nhl {
   gap: 6px 8px;
   margin-bottom: 7px;
   font-family: var(--font-ui);
+  min-width: 0;
+  max-width: 100%;
 }
 .hist-badge {
   display: inline-block;
@@ -2420,8 +2451,11 @@ mark.nhl {
   font-variant-numeric: tabular-nums;
 }
 .hist-ek, .hist-src {
+  min-width: 0;
   font: 600 12.5px/1.3 var(--font-ui);
   color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-controls {
   display: flex;
@@ -2429,6 +2463,8 @@ mark.nhl {
   align-items: center;
   gap: 6px;
   margin-bottom: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .hist-ctrl-btn {
   display: inline-flex;
@@ -2461,6 +2497,9 @@ mark.nhl {
 }
 .hist-card-hd-btn {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border: 0;
   background: transparent;
   padding: 0;
@@ -2508,6 +2547,9 @@ mark.nhl {
   padding-left: 4px;
 }
 .hist-preview {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 5px;
   font: 400 12.5px/1.4 var(--font-ui);
   color: var(--mut);
@@ -2519,6 +2561,11 @@ mark.nhl {
   margin-top: 9px;
   padding-top: 8px;
   border-top: 1px solid var(--ln);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-card-tools {
   display: flex;
@@ -2643,6 +2690,12 @@ ins.hist-diff-ins {
     border-color: rgba(245, 201, 107, 0.42);
   }
 }
+.hist-card-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .hist-card-body p {
   margin: 0 0 6px;
   font-size: 14px;
@@ -2655,6 +2708,10 @@ ins.hist-diff-ins {
   margin-bottom: 8px;
   font: 600 12px/1.45 var(--font-ui);
   color: #d95e5e;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-aym-old {
   margin: 8px 0;
@@ -2662,6 +2719,11 @@ ins.hist-diff-ins {
   border-radius: 8px;
   background: color-mix(in srgb, #d94646 9%, var(--surface-2));
   border: 1px dashed rgba(217, 70, 70, 0.45);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-aym-old-hd {
   display: flex;
@@ -2673,6 +2735,12 @@ ins.hist-diff-ins {
   color: #e05252;
 }
 .hist-aym-old-hd span { font-weight: 500; color: var(--mut); }
+.hist-aym-old-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .hist-aym-old-body p {
   margin: 0 0 5px;
   font-size: 13.5px;
@@ -2683,6 +2751,10 @@ ins.hist-diff-ins {
   margin-top: 6px;
   font: 400 12.5px/1.45 var(--font-ui);
   color: var(--mut);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .hist-ext-link {
   display: inline-block;
@@ -2746,6 +2818,13 @@ ins.hist-diff-ins {
   .tab-btn { font-size: 12px; padding: 7px 6px; }
   .note-tbl { font-size: 12.5px; }
   .note-tbl thead th, .note-tbl tbody td { padding: 7px 8px; }
+  .hist-timeline { padding-left: 8px; margin-left: 0; gap: 8px; }
+  .hist-card { padding: 9px 10px; }
+  .hist-tbmm-bar { padding: 8px 10px; gap: 6px; }
+  .hist-controls { gap: 5px; }
+  .hist-ctrl-btn { padding: 4px 8px; font-size: 11px; }
+  .hist-diff-legend { flex: 1 1 100%; order: 3; }
+  .hist-card-body p { font-size: 13.5px; line-height: 1.52; }
   .hist-copy-btn { margin-left: 0; }
 }
 

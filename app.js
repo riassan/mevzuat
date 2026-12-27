@@ -32,7 +32,7 @@
   // Çekirdek kanunların yürürlükten kalkmış selef kanunları (Eski TCK, BK, HUMK, CMUK, MK, TTK, İş)
   const CORE_OLD_NOS = new Set(['765', '818', '1086', '1412', '743', '6762', '1475']);
 
-  const APP_V = 'v26';
+  const APP_V = 'v27';
 
   const getJSON = (k, def) => { try { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ?? def; } catch { return def; } };
   const setJSON = (k, val) => { try { localStorage.setItem(k, JSON.stringify(val)); } catch {} };
@@ -61,6 +61,13 @@
   let catalog = getJSON('catalog', []);
   let histIndex = getJSON('histIndex', null);
   let histSha = getJSON('histSha', {});
+  try {
+    if (localStorage.getItem('histFmtV') !== '2') {
+      histSha = {};
+      localStorage.setItem('histFmtV', '2');
+      setJSON('histSha', {});
+    }
+  } catch {}
   let histSyncedThisSession = false;
   let curArtCtx = null;
   let lastValidSel = null;
@@ -3026,7 +3033,8 @@
       const data = await res.json();
       if (data && typeof data === 'object' && data.maddeler) {
         TARIHCE_CACHE.set(slug, data);
-        histSha[slug] = data.source_sha256 || String(data.generated_at || Date.now());
+        const idxEntry = histIndex && histIndex.laws && histIndex.laws[slug];
+        histSha[slug] = (idxEntry && idxEntry.tarihce_sha256) || data.source_sha256 || String(data.generated_at || Date.now());
         saveHistSha();
         try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(data) })); } catch { /* ignore */ }
         return data;
@@ -3074,7 +3082,8 @@
       : allSlugs;
     const todo = [];
     for (const slug of candidates) {
-      const remoteSha = idx.laws[slug] && idx.laws[slug].sha256;
+      const info = idx.laws[slug] || {};
+      const remoteSha = info.tarihce_sha256 || info.sha256;
       const hasSha = remoteSha && histSha[slug] === remoteSha;
       if (hasSha) {
         try {
@@ -3099,7 +3108,8 @@
           if (data && typeof data === 'object' && data.maddeler) {
             TARIHCE_CACHE.set(slug, data);
             await dbTx('f', 'readwrite', (s) => s.put({ k: '__hist__:' + slug, md: JSON.stringify(data) }));
-            histSha[slug] = (idx.laws[slug] && idx.laws[slug].sha256) || data.source_sha256 || String(data.generated_at || Date.now());
+            const info = idx.laws[slug] || {};
+            histSha[slug] = info.tarihce_sha256 || info.sha256 || data.source_sha256 || String(data.generated_at || Date.now());
           } else {
             err++;
           }
@@ -3142,6 +3152,19 @@
     return out;
   }
 
+  function _makeRefCand(text, fikraNo) {
+    const tokens = _tokenizeWithSep(text);
+    const words = [];
+    const contentSet = new Set();
+    for (const tok of tokens) {
+      if (tok.isWord && tok.norm) {
+        words.push(tok.norm);
+        if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) contentSet.add(tok.norm);
+      }
+    }
+    return { text, tokens, words, contentSet, fikraNo: fikraNo || '' };
+  }
+
   function _buildCurrentRef(paras) {
     const curParas = [];
     for (const raw of (paras || [])) {
@@ -3153,35 +3176,24 @@
         .replace(/\s+/g, ' ')
         .trim();
       if (!s) continue;
-      const tokens = _tokenizeWithSep(s);
-      const words = [];
-      const contentSet = new Set();
-      for (const tok of tokens) {
-        if (tok.isWord && tok.norm) {
-          words.push(tok.norm);
-          if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) contentSet.add(tok.norm);
-        }
-      }
       const fm = s.match(/^\((\d+)\)/);
-      curParas.push({ text: s, tokens, words, contentSet, fikraNo: fm ? fm[1] : '' });
+      curParas.push(_makeRefCand(s, fm ? fm[1] : ''));
     }
     const curFikraGroups = [];
     for (let i = 0; i < curParas.length; i++) {
-      if (!curParas[i].fikraNo) continue;
-      let j = i + 1;
-      while (j < curParas.length && /^(?:[a-zçğıöşü]\)|\d+[.)-])/.test(curParas[j].text)) j++;
-      if (j > i + 1) {
-        const joined = curParas.slice(i, j).map((x) => x.text).join('\n');
-        const tokens = _tokenizeWithSep(joined);
-        const words = [];
-        const contentSet = new Set();
-        for (const tok of tokens) {
-          if (tok.isWord && tok.norm) {
-            words.push(tok.norm);
-            if (tok.norm.length >= 3 && !HIST_STOP_WORDS.has(tok.norm)) contentSet.add(tok.norm);
-          }
+      if (curParas[i].fikraNo) {
+        let j = i + 1;
+        // Tüm bentleri ve fıkra sonu kapanış cümlesini ("gerekir.", "karar verilebilir.") aynı fıkra grubuna dahil et
+        while (j < curParas.length && !curParas[j].fikraNo) j++;
+        if (j > i + 1) {
+          const joined = curParas.slice(i, j).map((x) => x.text).join('\n');
+          curFikraGroups.push(_makeRefCand(joined, curParas[i].fikraNo));
         }
-        curFikraGroups.push({ text: joined, tokens, words, contentSet, fikraNo: curParas[i].fikraNo });
+      } else if (/^(?:[a-zçğıöşü]\)|\d+[.)-])/.test(curParas[i].text) && i + 1 < curParas.length) {
+        const nxt = curParas[i + 1];
+        if (!nxt.fikraNo && !/^(?:[a-zçğıöşü]\)|\d+[.)-])/.test(nxt.text)) {
+          curFikraGroups.push(_makeRefCand(`${curParas[i].text}\n${nxt.text}`, ''));
+        }
       }
     }
     const curFullNorm = curParas.map((p) => p.words.join(' ')).join(' ');
@@ -3190,15 +3202,36 @@
 
   function _splitStatutePreamble(rawText) {
     const rawLines = String(rawText || '').split(/\n+/).map((s) => s.trim()).filter(Boolean);
-    // Tek başına kalan "(3)" veya “ (3) satırlarını izleyen paragrafla birleştir
-    const lines = [];
+    // Tek başına kalan "(5)", "“(6)", "a)", "1." satırlarını izleyen satırla birleştir
+    const merged = [];
     for (let i = 0; i < rawLines.length; i++) {
-      if (/^[“"]?\(\d+(?:\/[a-zçğıöşü]+)?\)$/.test(rawLines[i]) && i + 1 < rawLines.length) {
-        lines.push(`${rawLines[i]} ${rawLines[i + 1]}`);
+      const ln = rawLines[i].replace(/^([“"])\s+([a-zçğıöşü]\)|\(\d+)/i, '$1$2');
+      if (/^[“"]$/.test(ln) && i + 1 < rawLines.length) {
+        merged.push(ln + rawLines[i + 1]);
+        i++;
+      } else if (/^[“"]?(?:\(\d+(?:\/[a-zçğıöşü]+)?\)|[a-zçğıöşü]\)|\d+[.)])$/i.test(ln) && i + 1 < rawLines.length) {
+        merged.push(`${ln} ${rawLines[i + 1]}`);
         i++;
       } else {
-        lines.push(rawLines[i]);
+        merged.push(ln);
       }
+    }
+    // Satır sonunda asılı kalmış "a)", "b)", "c)" işaretlerini sonraki satır başına taşı
+    const lines = [];
+    const dangRx = /^(.*?[;:,.\s])([a-zçğıöşü]\)|\d+[.)])$/;
+    const hasMarkRx = /^(?:[a-zçğıöşü]\)|\d+[.)]|[“"]?\(\d+(?:\/[a-zçğıöşü]+)?\)|MADDE\b)/i;
+    for (let i = 0; i < merged.length; i++) {
+      const cur = merged[i];
+      if (i + 1 < merged.length) {
+        const dm = cur.match(dangRx);
+        if (dm && !hasMarkRx.test(merged[i + 1])) {
+          const headTxt = dm[1].trimEnd();
+          if (headTxt) lines.push(headTxt);
+          merged[i + 1] = `${dm[2]} ${merged[i + 1]}`;
+          continue;
+        }
+      }
+      lines.push(cur);
     }
     if (!lines.length) return { kind: 'body', preamble: '', bodyParas: [] };
     const isAmHead = /^MADDE\s+\d+\s*[-–—.]/i.test(lines[0]);
@@ -3215,6 +3248,24 @@
       }
     }
     return { kind: 'body', preamble: '', bodyParas: lines };
+  }
+
+  function _groupFikraBlocks(bodyParas) {
+    const blocks = [];
+    const fkStartRx = /^[“"]?\(\d+(?:\/[a-zçğıöşü]+)?\)/i;
+    let i = 0;
+    while (i < bodyParas.length) {
+      if (fkStartRx.test(bodyParas[i])) {
+        let j = i + 1;
+        while (j < bodyParas.length && !fkStartRx.test(bodyParas[j])) j++;
+        blocks.push(bodyParas.slice(i, j).join('\n'));
+        i = j;
+      } else {
+        blocks.push(bodyParas[i]);
+        i++;
+      }
+    }
+    return blocks;
   }
 
   function _lcsAlign(oldWords, curWords) {
@@ -3342,16 +3393,16 @@
     for (const c of cands) {
       let overlap = 0;
       for (const w of oldContentSet) if (c.contentSet.has(w)) overlap++;
-      const denom = Math.max(1, Math.min(oldContentSet.size, c.contentSet.size));
-      let score = overlap / denom;
-      if (fikraNo && c.fikraNo === fikraNo) score += 0.08;
+      // Sørensen–Dice benzerliği + eşleşen fıkra numarası bonusu (kısa fıkraların uzun fıkraya yapışmasını önler)
+      let score = (2 * overlap) / Math.max(1, oldContentSet.size + c.contentSet.size);
+      if (fikraNo && c.fikraNo === fikraNo && overlap >= 2) score += 0.20;
       if (score > bestScore || (score === bestScore && overlap > bestOverlap)) {
         bestScore = score;
         bestOverlap = overlap;
         bestCand = c;
       }
     }
-    if (!bestCand || (bestScore < 0.14 && bestOverlap < 3)) {
+    if (!bestCand || (bestScore < 0.16 && bestOverlap < 3)) {
       return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched: new Uint8Array(totalWords), bestCand: null, ops: null, diffWords: totalWords, totalWords };
     }
     const { oldMatched, ops } = _lcsAlign(oldWords, bestCand.words);
@@ -3359,6 +3410,20 @@
     let diffWords = 0;
     for (let i = 0; i < totalWords; i++) if (oldMatched[i] === 0) diffWords++;
     return { leadQ, trailQ, headPrefix, tokens, oldWordTokIdx, oldMatched, bestCand, ops, diffWords, totalWords };
+  }
+
+  function _emitSplitParas(rawSeg, wrapTag, clsAttr, pBuf, curObj) {
+    const pieces = String(rawSeg).split('\n');
+    for (let i = 0; i < pieces.length; i++) {
+      if (i > 0) {
+        pBuf.push(curObj.html);
+        curObj.html = '';
+      }
+      const part = pieces[i];
+      if (!part) continue;
+      if (wrapTag) curObj.html += `<${wrapTag}${clsAttr}>${esc(part)}</${wrapTag}>`;
+      else curObj.html += esc(part);
+    }
   }
 
   function _renderInlineQuotesHtml(text, curRef) {
@@ -3430,42 +3495,44 @@
       return { html: parts.join(''), diffWords: 0, totalWords: 0, diffPct: 0, isNotice: false };
     }
 
-    for (const para of split.bodyParas) {
-      const res = _diffBodyPara(para, curRef);
+    const blocks = _groupFikraBlocks(split.bodyParas);
+    for (const block of blocks) {
+      const res = _diffBodyPara(block, curRef);
       diffWords += res.diffWords;
       totalWords += res.totalWords;
       const prefixHtml = esc(res.leadQ + res.headPrefix);
       const suffixHtml = esc(res.trailQ);
 
       if (!res.totalWords) {
-        parts.push(`<p>${esc(para)}</p>`);
+        for (const sub of block.split('\n')) parts.push(`<p>${esc(sub)}</p>`);
         continue;
       }
+      const pBuf = [];
+      const curObj = { html: '' };
       if (mode === 'compare' && res.ops && res.bestCand) {
         const curTokIdx = [];
         for (let t = 0; t < res.bestCand.tokens.length; t++) {
           if (res.bestCand.tokens[t].isWord && res.bestCand.tokens[t].norm) curTokIdx.push(t);
         }
-        let html = '';
         let prevOldTok = 0;
         let delBuf = '';
         let insBuf = '';
         const flush = () => {
-          if (delBuf) { html += `<del class="hist-diff-del">${esc(delBuf)}</del>`; delBuf = ''; }
-          if (insBuf) { html += `<ins class="hist-diff-ins">${esc(insBuf)}</ins>`; insBuf = ''; }
+          if (delBuf) { _emitSplitParas(delBuf, 'del', ' class="hist-diff-del"', pBuf, curObj); delBuf = ''; }
+          if (insBuf) { _emitSplitParas(insBuf, 'ins', ' class="hist-diff-ins"', pBuf, curObj); insBuf = ''; }
         };
         let prevCurTok = 0;
         for (const op of res.ops) {
           if (op.type === 'eq') {
             flush();
             const ot = res.oldWordTokIdx[op.oi];
-            for (let x = prevOldTok; x <= ot; x++) html += esc(res.tokens[x].raw);
+            for (let x = prevOldTok; x <= ot; x++) _emitSplitParas(res.tokens[x].raw, '', '', pBuf, curObj);
             prevOldTok = ot + 1;
             prevCurTok = curTokIdx[op.ci] + 1;
           } else if (op.type === 'del') {
             const ot = res.oldWordTokIdx[op.oi];
             if (!delBuf) {
-              for (let x = prevOldTok; x < ot; x++) html += esc(res.tokens[x].raw);
+              for (let x = prevOldTok; x < ot; x++) _emitSplitParas(res.tokens[x].raw, '', '', pBuf, curObj);
             } else {
               for (let x = prevOldTok; x < ot; x++) delBuf += res.tokens[x].raw;
             }
@@ -3481,28 +3548,39 @@
           }
         }
         flush();
-        for (let x = prevOldTok; x < res.tokens.length; x++) html += esc(res.tokens[x].raw);
-        parts.push(`<p>${prefixHtml}${html}${suffixHtml}</p>`);
+        for (let x = prevOldTok; x < res.tokens.length; x++) _emitSplitParas(res.tokens[x].raw, '', '', pBuf, curObj);
+        pBuf.push(curObj.html);
+        for (let pi = 0; pi < pBuf.length; pi++) {
+          const pre = pi === 0 ? prefixHtml : '';
+          const suf = pi === pBuf.length - 1 ? suffixHtml : '';
+          if (pre || pBuf[pi] || suf) parts.push(`<p>${pre}${pBuf[pi]}${suf}</p>`);
+        }
         continue;
       }
 
       if (mode === 'compare' && !res.bestCand) {
-        parts.push(`<p>${prefixHtml}<del class="hist-diff-del">${esc(res.tokens.map((t) => t.raw).join(''))}</del>${suffixHtml}</p>`);
+        _emitSplitParas(res.tokens.map((t) => t.raw).join(''), 'del', ' class="hist-diff-del"', pBuf, curObj);
+        pBuf.push(curObj.html);
+        for (let pi = 0; pi < pBuf.length; pi++) {
+          const pre = pi === 0 ? prefixHtml : '';
+          const suf = pi === pBuf.length - 1 ? suffixHtml : '';
+          if (pre || pBuf[pi] || suf) parts.push(`<p>${pre}${pBuf[pi]}${suf}</p>`);
+        }
         continue;
       }
 
-      // Default 'diff' mode: contiguous <mark class="hist-diff-del"> runs across differing words & inner punctuation/spaces
+      // Default 'diff' mode: contiguous <mark class="hist-diff-del"> runs split cleanly across '\n'
       const tokDiff = new Uint8Array(res.tokens.length);
       for (let i = 0; i < res.oldWordTokIdx.length; i++) {
         if (res.oldMatched[i] === 0) tokDiff[res.oldWordTokIdx[i]] = 1;
       }
-      // Mark separator tokens strictly between two differing words so marker stroke is continuous
       for (let i = 0; i < res.oldWordTokIdx.length - 1; i++) {
         if (res.oldMatched[i] === 0 && res.oldMatched[i + 1] === 0) {
-          for (let x = res.oldWordTokIdx[i] + 1; x < res.oldWordTokIdx[i + 1]; x++) tokDiff[x] = 1;
+          for (let x = res.oldWordTokIdx[i] + 1; x < res.oldWordTokIdx[i + 1]; x++) {
+            if (!res.tokens[x].raw.includes('\n')) tokDiff[x] = 1;
+          }
         }
       }
-      let html = '';
       let ti = 0;
       while (ti < res.tokens.length) {
         const isD = tokDiff[ti] === 1;
@@ -3512,10 +3590,15 @@
           seg += res.tokens[tj].raw;
           tj++;
         }
-        html += isD ? `<mark class="hist-diff-del">${esc(seg)}</mark>` : esc(seg);
+        _emitSplitParas(seg, isD ? 'mark' : '', isD ? ' class="hist-diff-del"' : '', pBuf, curObj);
         ti = tj;
       }
-      parts.push(`<p>${prefixHtml}${html}${suffixHtml}</p>`);
+      pBuf.push(curObj.html);
+      for (let pi = 0; pi < pBuf.length; pi++) {
+        const pre = pi === 0 ? prefixHtml : '';
+        const suf = pi === pBuf.length - 1 ? suffixHtml : '';
+        if (pre || pBuf[pi] || suf) parts.push(`<p>${pre}${pBuf[pi]}${suf}</p>`);
+      }
     }
     return {
       html: parts.join(''),
@@ -3702,10 +3785,10 @@
         const pane = $('#hist-pane', body);
         const gcEl = $('#hist-gc', body);
         const renderTable = (rows) => `
-          <table class="hist-table">
+          <div class="hist-table-wrap"><table class="hist-table">
             <thead><tr><th>Mevzuat</th><th>Maddeler</th><th>Yürürlük</th></tr></thead>
             <tbody>${rows.map(([l, m, d]) => `<tr><td>${esc(l)}</td><td>${esc(m)}</td><td>${esc(d)}</td></tr>`).join('')}</tbody>
-          </table>`;
+          </table></div>`;
 
         const renderTbmmBar = () => {
           const tb = histData && histData.tbmm;
