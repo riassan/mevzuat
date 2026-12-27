@@ -2952,7 +2952,70 @@
     });
   }
 
-  // ---- Tarihçe Çekmecesi ----
+  // ---- Tarihçe Çekmecesi (TBMM + AYM + UYAP Mülga) ----
+  const TARIHCE_CACHE = new Map();
+  const _isoToTr = (iso) => {
+    const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || '');
+  };
+
+  async function loadLawHistory(law, force = false) {
+    const slug = law && law.f;
+    if (!slug) return null;
+    const idbKey = '__hist__:' + slug;
+    if (!force && TARIHCE_CACHE.has(slug)) {
+      const cached = TARIHCE_CACHE.get(slug);
+      if (!cached || !cached.missing || (Date.now() - (cached.checkedAt || 0) < 6 * 3600 * 1000)) {
+        return cached.missing ? null : cached;
+      }
+    }
+    if (!force) {
+      try {
+        const rec = await getF(idbKey);
+        if (rec && rec.md) {
+          const parsed = JSON.parse(rec.md);
+          if (parsed && !parsed.missing) {
+            TARIHCE_CACHE.set(slug, parsed);
+            return parsed;
+          }
+          if (parsed && parsed.missing && (Date.now() - (parsed.checkedAt || 0) < 6 * 3600 * 1000)) {
+            TARIHCE_CACHE.set(slug, parsed);
+            return null;
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    const { repo, br } = cfg();
+    const url = `https://raw.githubusercontent.com/${repo}/${br}/kanunlar/${encodeURIComponent(slug)}/tarihce.json`;
+    try {
+      const res = await fetch(url, force ? { cache: 'no-store' } : undefined);
+      if (res.status === 404) {
+        const miss = { missing: true, checkedAt: Date.now() };
+        TARIHCE_CACHE.set(slug, miss);
+        try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(miss) })); } catch { /* ignore */ }
+        return null;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && typeof data === 'object' && data.maddeler) {
+        TARIHCE_CACHE.set(slug, data);
+        try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(data) })); } catch { /* ignore */ }
+        return data;
+      }
+      return null;
+    } catch {
+      // Çevrimdışıysa bellekte/IDB'de varsa onu kullan
+      try {
+        const rec = await getF(idbKey);
+        if (rec && rec.md) {
+          const parsed = JSON.parse(rec.md);
+          if (parsed && !parsed.missing) return parsed;
+        }
+      } catch { /* ignore */ }
+      return null;
+    }
+  }
+
   function openHistorySheet(law, a) {
     const inlineNotes = [];
     const nRx = /\((?:Ek|Değişik|Mülga|İptal|Yeniden|Başlığı)[^)]*\)/g;
@@ -2963,28 +3026,160 @@
     const fns = a.fns.filter((n) => law.fn[n]);
     const oldTexts = law.eski.flatMap((md) => eski(md, a.k));
     const tbl = degisiklikTablosu(law.raw, a.k);
-    let tab = 'madde';
+    let histData = TARIHCE_CACHE.get(law.f);
+    if (histData && histData.missing) histData = null;
+    let histLoading = !TARIHCE_CACHE.has(law.f) && !law.mulga;
+    let tab = (histData || oldTexts.length || histLoading) ? 'gecmis' : 'madde';
+
+    const gecmisCount = () => {
+      const tm = histData && histData.maddeler ? histData.maddeler[a.k] : null;
+      const evN = tm ? ((tm.ilk ? 1 : 0) + (tm.olaylar ? tm.olaylar.length : 0)) : 0;
+      return evN + oldTexts.length;
+    };
+
+    const renderTextParas = (txt) => String(txt || '')
+      .split(/\n+/)
+      .filter((x) => x.trim())
+      .map((x) => `<p>${esc(x)}</p>`)
+      .join('');
 
     openSheet({
       title: `Tarihçe · ${etiket(a.k, law)}`,
       subtitle: trTitle(law.t),
       bodyHtml: `
         <div class="tabs" id="hist-tabs">
-          <button class="tab-btn is-on" data-tab="madde">Madde (${inlineNotes.length + fns.length})</button>
-          <button class="tab-btn" data-tab="eski">Eski Metin (${oldTexts.length})</button>
-          <button class="tab-btn" data-tab="tablo">Tablo (${tbl.hepsi.length})</button>
+          <button class="tab-btn${tab === 'gecmis' ? ' is-on' : ''}" data-tab="gecmis">Geçmiş Halleri (<span id="hist-gc">${histLoading ? '…' : gecmisCount()}</span>)</button>
+          <button class="tab-btn${tab === 'madde' ? ' is-on' : ''}" data-tab="madde">Madde (${inlineNotes.length + fns.length})</button>
+          <button class="tab-btn${tab === 'tablo' ? ' is-on' : ''}" data-tab="tablo">Tablo (${tbl.hepsi.length})</button>
         </div>
         <div id="hist-pane"></div>`,
       onMount: (body) => {
         const pane = $('#hist-pane', body);
+        const gcEl = $('#hist-gc', body);
         const renderTable = (rows) => `
           <table class="hist-table">
             <thead><tr><th>Mevzuat</th><th>Maddeler</th><th>Yürürlük</th></tr></thead>
             <tbody>${rows.map(([l, m, d]) => `<tr><td>${esc(l)}</td><td>${esc(m)}</td><td>${esc(d)}</td></tr>`).join('')}</tbody>
           </table>`;
 
+        const renderTbmmBar = () => {
+          const tb = histData && histData.tbmm;
+          const url = tb && tb.detay_url;
+          const btnRefresh = `<button type="button" class="btn btn-sm btn-ghost" id="hist-refresh">↻ Güncelle</button>`;
+          if (!url) return '';
+          return `<div class="hist-tbmm-bar">
+            <a class="hist-tbmm-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">TBMM Mevzuat Portalında Tüm Sürümleri Aç (#step-9) ↗</a>
+            ${btnRefresh}
+          </div>`;
+        };
+
         const draw = () => {
-          if (tab === 'madde') {
+          if (gcEl) gcEl.textContent = histLoading ? '…' : String(gecmisCount());
+          if (tab === 'gecmis') {
+            if (histLoading) {
+              pane.innerHTML = '<div class="hist-loading">TBMM ve AYM geçmiş metinleri yükleniyor…</div>';
+              return;
+            }
+            const tm = histData && histData.maddeler ? histData.maddeler[a.k] : null;
+            const cards = [];
+
+            if (tm && tm.ilk && tm.ilk.metin) {
+              cards.push(`
+                <article class="hist-card is-ilk">
+                  <div class="hist-card-hd">
+                    <span class="hist-badge badge-ilk">İLK METİN</span>
+                    <span class="hist-date">${esc(_isoToTr(tm.ilk.tarih))}</span>
+                    <span class="hist-src">TBMM Kabul Metni</span>
+                  </div>
+                  <div class="hist-card-body">${renderTextParas(tm.ilk.metin)}</div>
+                </article>`);
+            }
+
+            if (tm && Array.isArray(tm.olaylar)) {
+              for (const ev of tm.olaylar) {
+                const dt = _isoToTr(ev.tarih);
+                if (ev.tur === 'aym') {
+                  const meta = [];
+                  if (ev.sonuc) meta.push(ev.sonuc);
+                  if (ev.rg_tarihi) meta.push(`RG: ${_isoToTr(ev.rg_tarihi)}${ev.rg_sayisi ? '/' + ev.rg_sayisi : ''}`);
+                  if (ev.erteleme) meta.push(`Erteleme: ${ev.erteleme}`);
+                  if (ev.dayanak) meta.push(`Anayasa m. ${ev.dayanak}`);
+                  const oldBox = ev.onceki_metin
+                    ? `<div class="hist-aym-old">
+                        <div class="hist-aym-old-hd">İptal Edilen Eski Metin <span>${esc(ev.onceki_kaynak || 'Önceki TBMM metni')}</span></div>
+                        <div class="hist-aym-old-body">${renderTextParas(ev.onceki_metin)}</div>
+                      </div>`
+                    : '';
+                  const konuBox = ev.konu
+                    ? `<div class="hist-aym-konu">${esc(ev.konu)}</div>`
+                    : '';
+                  const linkBox = ev.url
+                    ? `<a class="hist-ext-link" href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">AYM Kararını Aç ↗</a>`
+                    : '';
+                  cards.push(`
+                    <article class="hist-card is-aym">
+                      <div class="hist-card-hd">
+                        <span class="hist-badge badge-aym">AYM İPTAL</span>
+                        <span class="hist-date">${esc(dt)}</span>
+                        <span class="hist-ek">E.${esc(ev.esas_no || '?')} · K.${esc(ev.karar_no || '?')}</span>
+                      </div>
+                      ${meta.length ? `<div class="hist-aym-meta">${esc(meta.join(' · '))}</div>` : ''}
+                      ${oldBox}
+                      ${konuBox}
+                      ${linkBox}
+                    </article>`);
+                } else {
+                  const lbl = ev.etiket || (ev.kanun_no ? `${ev.kanun_no} sayılı Kanun` : 'Değişiklik');
+                  const bodyHtml = ev.metin
+                    ? renderTextParas(ev.metin)
+                    : `<p class="hist-muted">Bu değişiklik metni arşivden çekilemedi.${ev.url ? ` <a href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">TBMM'de aç ↗</a>` : ''}</p>`;
+                  cards.push(`
+                    <article class="hist-card is-deg">
+                      <div class="hist-card-hd">
+                        <span class="hist-badge badge-deg">${esc((ev.islem || 'Değişiklik').toLocaleUpperCase('tr'))}</span>
+                        <span class="hist-date">${esc(dt)}</span>
+                        <span class="hist-ek">${esc(lbl)}</span>
+                      </div>
+                      <div class="hist-card-body">${bodyHtml}</div>
+                      ${ev.url ? `<a class="hist-ext-link" href="${esc(ev.url)}" target="_blank" rel="noopener noreferrer">Değiştiren Kanunu TBMM'de Gör ↗</a>` : ''}
+                    </article>`);
+                }
+              }
+            }
+
+            for (const [b, t] of oldTexts) {
+              cards.push(`
+                <article class="hist-card is-mulga">
+                  <div class="hist-card-hd">
+                    <span class="hist-badge badge-mulga">UYAP MÜLGA</span>
+                    <span class="hist-ek">${esc(b || 'Eski Metin')}</span>
+                  </div>
+                  <div class="hist-card-body">${renderTextParas(t)}</div>
+                </article>`);
+            }
+
+            let htmlOut = renderTbmmBar();
+            if (cards.length) {
+              htmlOut += `<div class="hist-timeline">${cards.join('')}</div>`;
+            } else if (histData && histData.tbmm && !inlineNotes.length) {
+              htmlOut += `<div class="hist-empty">Bu madde ilk kabul edildiği tarihten bu yana değişmemiştir.</div>`;
+            } else {
+              htmlOut += `<div class="hist-empty">Bu madde için henüz TBMM/AYM geçmiş metin kaydı bulunamadı.
+                <div style="margin-top:8px"><button type="button" class="btn btn-sm" id="hist-refresh">↻ GitHub'dan Kontrol Et</button></div>
+              </div>`;
+            }
+            pane.innerHTML = htmlOut;
+            const refBtn = $('#hist-refresh', pane);
+            if (refBtn) {
+              refBtn.onclick = async () => {
+                histLoading = true;
+                draw();
+                histData = await loadLawHistory(law, true);
+                histLoading = false;
+                draw();
+              };
+            }
+          } else if (tab === 'madde') {
             let h = '';
             if (inlineNotes.length) {
               h += '<div class="sec-label">Madde İçi Değişiklik Kayıtları</div><div class="card-list">' +
@@ -3000,16 +3195,6 @@
               h += `<div class="sec-label">Bu Maddeyi Etkileyen Mevzuat (${tbl.sadece.length})</div>` + renderTable([...tbl.sadece].reverse());
             }
             pane.innerHTML = h || '<p style="color:var(--mut)">Bu madde için değişiklik kaydı bulunamadı.</p>';
-          } else if (tab === 'eski') {
-            if (!oldTexts.length) {
-              pane.innerHTML = '<p style="color:var(--mut)">Bu madde için yürürlükten kaldırılmış eski metin arşivi bulunamadı.</p>';
-              return;
-            }
-            pane.innerHTML = oldTexts.map(([b, t]) => `
-              <div class="sub-card" style="margin-top:0;margin-bottom:10px">
-                <div class="sub-card-hd">${esc(b || 'Eski Metin')}</div>
-                <div class="art-body" style="font-size:15.5px">${esc(t)}</div>
-              </div>`).join('');
           } else {
             if (!tbl.hepsi.length) {
               pane.innerHTML = '<p style="color:var(--mut)">Bu belgede yürürlük/değişiklik tablosu bulunamadı.</p>';
@@ -3018,6 +3203,7 @@
             pane.innerHTML = `<div class="sec-label">Tüm Değişiklikler (Sondan Başa · ${tbl.hepsi.length})</div>` + renderTable([...tbl.hepsi].reverse());
           }
         };
+
         $('#hist-tabs', body).onclick = (e) => {
           const b = e.target.closest('[data-tab]');
           if (!b) return;
@@ -3026,6 +3212,15 @@
           draw();
         };
         draw();
+
+        if (histLoading) {
+          loadLawHistory(law, false).then((d) => {
+            if (!body.isConnected) return;
+            histData = d;
+            histLoading = false;
+            draw();
+          });
+        }
       },
     });
   }
@@ -3055,10 +3250,26 @@
           <span class="ntb-sep"></span>
           <button type="button" class="ntb-btn ntb-fmt" data-wrap="**|**" title="Kalın (Ctrl+B)"><b>B</b></button>
           <button type="button" class="ntb-btn ntb-fmt" data-wrap="*|*" title="İtalik (Ctrl+I)"><i>I</i></button>
-          <button type="button" class="ntb-btn" data-act="table" title="Karşılaştırma tablosu ekle / dönüştür">⊞ Tablo</button>
+          <button type="button" class="ntb-btn" id="note-tbl-btn" data-act="table" title="Tablo şablonu seç / özel tablo ekle">⊞ Tablo</button>
           <button type="button" class="ntb-btn${initMono ? ' is-on' : ''}" id="note-mono-btn" title="Hizalı (monospace) yazı tipi">Mono</button>
           <button type="button" class="ntb-btn ntb-fmt" data-act="clear" title="Seçimdeki biçimi temizle">✕</button>
           <button type="button" class="ntb-btn ntb-pv" id="note-pv-btn" title="Önizlemeyi aç/kapat">Önizle</button>
+        </div>
+        <div id="note-tbl-picker" class="note-tbl-picker" hidden>
+          <div class="ntp-presets">
+            <button type="button" class="ntp-chip" data-tpl="2col">2 Sütun Karşılaştırma</button>
+            <button type="button" class="ntp-chip" data-tpl="3col">3 Sütun (Kriter/A/B)</button>
+            <button type="button" class="ntp-chip" data-tpl="sure">Süre · Kural · İstisna</button>
+            <button type="button" class="ntp-chip" data-tpl="gorev">Mahkeme · Görev · Kanun Yolu</button>
+            <button type="button" class="ntp-chip" data-tpl="headless">Başlıksız 2 Sütun</button>
+            <button type="button" class="ntp-chip is-accent" data-tpl="sel">Seçimi Dönüştür</button>
+          </div>
+          <div class="ntp-custom">
+            <label>Satır <input type="number" id="ntp-rows" min="2" max="15" value="4"></label>
+            <label>Sütun <input type="number" id="ntp-cols" min="2" max="5" value="2"></label>
+            <label class="ntp-chk"><input type="checkbox" id="ntp-hdr" checked> Başlıklı</label>
+            <button type="button" class="btn btn-sm btn-primary" id="ntp-add">Ekle</button>
+          </div>
         </div>
         <textarea id="note-ta" class="field note-ta${initMono ? ' is-mono' : ''}" rows="7" placeholder="Notunuzu yazın… (Karşılaştırma için | ile sütun ayırabilirsiniz)">${esc(initText)}</textarea>
         <div id="note-pv-wrap" class="note-preview-wrap"${hasMarkup(initText) ? '' : ' hidden'}>
@@ -3076,6 +3287,8 @@
         const pvEl = $('#note-pv', body);
         const pvBtn = $('#note-pv-btn', body);
         const monoBtn = $('#note-mono-btn', body);
+        const tblBtn = $('#note-tbl-btn', body);
+        const tblPicker = $('#note-tbl-picker', body);
         let pvForce = false;
 
         const syncPreview = () => {
@@ -3107,34 +3320,80 @@
           syncPreview();
         };
 
-        const insertTable = () => {
-          const s = ta.selectionStart ?? ta.value.length;
-          const en = ta.selectionEnd ?? ta.value.length;
+        const formatPipeGrid = (grid, titled = true) => {
+          const cols = Math.max(2, ...grid.map((r) => r.length));
+          const norm = grid.map((r) => Array.from({ length: cols }, (_, j) => String(r[j] ?? '').trim()));
+          const cw = Array.from({ length: cols }, (_, j) => Math.max(3, ...norm.map((r) => stripNoteMarkup(r[j]).length)));
+          const out = [];
+          norm.forEach((r, ri) => {
+            out.push(r.map((c, j) => c + ' '.repeat(Math.max(0, cw[j] - stripNoteMarkup(c).length))).join(' | ').trimEnd());
+            if (titled && ri === 0) out.push(cw.map((w) => '-'.repeat(w)).join(' | '));
+          });
+          return out.join('\n');
+        };
+
+        const insertPipeText = (tbl, replaceStart = null, replaceEnd = null) => {
+          const s = replaceStart != null ? replaceStart : (ta.selectionStart ?? ta.value.length);
+          const en = replaceEnd != null ? replaceEnd : (ta.selectionEnd ?? ta.value.length);
           const val = ta.value;
-          const sel = val.slice(s, en).trim();
-          let tbl;
-          if (sel && sel.includes('\n')) {
-            const rows = sel.split(/\r?\n/).filter((x) => x.trim()).map((ln) => (
-              ln.includes('|') ? ln.trim() : ln.split(/\t+|\s{2,}/).map((c) => c.trim()).filter(Boolean).join(' | ')
-            ));
-            if (rows.length >= 1) {
-              const colN = Math.max(2, rows[0].split('|').length);
-              const sep = Array.from({ length: colN }, () => '---------').join(' | ');
-              tbl = [rows[0], sep, ...rows.slice(1)].join('\n');
-            } else {
-              tbl = 'Başlık 1 | Başlık 2\n---------|---------\nÖzellik 1 | Özellik 2';
-            }
-          } else {
-            const prefix = s > 0 && val[s - 1] !== '\n' ? '\n\n' : '';
-            tbl = `${prefix}Başlık 1 | Başlık 2\n---------|---------\nÖzellik 1 | Özellik 2\n`;
-          }
-          ta.value = val.slice(0, s) + tbl + val.slice(en);
+          const prefix = replaceStart == null && s > 0 && val[s - 1] !== '\n' ? '\n\n' : '';
+          const suffix = replaceEnd == null && en < val.length && val[en] !== '\n' ? '\n' : '';
+          const chunk = `${prefix}${tbl}${suffix}`;
+          ta.value = val.slice(0, s) + chunk + val.slice(en);
           ta.classList.add('is-mono');
           monoBtn.classList.add('is-on');
+          if (tblPicker) tblPicker.hidden = true;
+          if (tblBtn) tblBtn.classList.remove('is-on');
           ta.focus();
-          ta.setSelectionRange(s + tbl.length, s + tbl.length);
+          ta.setSelectionRange(s + chunk.length, s + chunk.length);
           syncPreview();
         };
+
+        const insertTablePreset = (tpl) => {
+          if (tpl === '2col') {
+            insertPipeText(formatPipeGrid([['Kavram A', 'Kavram B'], ['Özellik 1', 'Özellik 1'], ['Özellik 2', 'Özellik 2'], ['Sonuç', 'Sonuç']], true));
+          } else if (tpl === '3col') {
+            insertPipeText(formatPipeGrid([['Kriter', 'Kavram A', 'Kavram B'], ['Kaynak', '', ''], ['Şart', '', ''], ['Sonuç', '', '']], true));
+          } else if (tpl === 'sure') {
+            insertPipeText(formatPipeGrid([['Konu', 'Süre / Kural', 'İstisna / Not'], ['', '', ''], ['', '', ''], ['', '', '']], true));
+          } else if (tpl === 'gorev') {
+            insertPipeText(formatPipeGrid([['Konu / Suç', 'Görevli Mahkeme', 'Kanun Yolu / Süre'], ['', '', ''], ['', '', ''], ['', '', '']], true));
+          } else if (tpl === 'headless') {
+            insertPipeText(formatPipeGrid([['Kriter 1', 'Açıklama 1'], ['Kriter 2', 'Açıklama 2'], ['Kriter 3', 'Açıklama 3']], false));
+          } else if (tpl === 'sel') {
+            const s = ta.selectionStart ?? ta.value.length;
+            const en = ta.selectionEnd ?? ta.value.length;
+            const sel = ta.value.slice(s, en).trim();
+            if (!sel || !sel.includes('\n')) {
+              toast('Önce çok satırlı metni seçin');
+              return;
+            }
+            const grid = sel.split(/\r?\n/).filter((x) => x.trim()).map((ln) => (
+              ln.includes('|')
+                ? ln.replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
+                : ln.split(/\t+|\s{2,}/).map((c) => c.trim()).filter(Boolean)
+            ));
+            insertPipeText(formatPipeGrid(grid, true), s, en);
+          }
+        };
+
+        if (tblPicker) {
+          tblPicker.onclick = (e) => {
+            const chip = e.target.closest('[data-tpl]');
+            if (chip) { insertTablePreset(chip.dataset.tpl); return; }
+            if (e.target.closest('#ntp-add')) {
+              const nr = Math.max(2, Math.min(15, parseInt($('#ntp-rows', tblPicker).value, 10) || 4));
+              const nc = Math.max(2, Math.min(5, parseInt($('#ntp-cols', tblPicker).value, 10) || 2));
+              const titled = $('#ntp-hdr', tblPicker).checked;
+              const grid = [];
+              if (titled) grid.push(Array.from({ length: nc }, (_, j) => `Sütun ${j + 1}`));
+              const bodyN = titled ? Math.max(1, nr - 1) : nr;
+              for (let i = 0; i < bodyN; i++) grid.push(Array.from({ length: nc }, (_, j) => (titled ? '' : `…`)));
+              if (titled && bodyN > 0) grid[grid.length - bodyN][0] = 'Satır 1';
+              insertPipeText(formatPipeGrid(grid, titled));
+            }
+          };
+        }
 
         $('#note-tb', body).onclick = (e) => {
           const btn = e.target.closest('button');
@@ -3153,7 +3412,13 @@
             return;
           }
           if (btn.dataset.act === 'table') {
-            insertTable();
+            if (tblPicker) {
+              const show = tblPicker.hidden;
+              tblPicker.hidden = !show;
+              btn.classList.toggle('is-on', show);
+            } else {
+              insertTablePreset('2col');
+            }
             return;
           }
           if (btn.dataset.act === 'clear') {

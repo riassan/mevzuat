@@ -2349,6 +2349,177 @@ mark.nhl {
   white-space: nowrap;
 }
 
+/* TBMM / AYM Geçmiş Halleri Zaman Çizelgesi */
+.hist-tbmm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--ln);
+}
+.hist-tbmm-link {
+  color: var(--ac);
+  font: 600 12.5px/1.35 var(--font-ui);
+  text-decoration: none;
+}
+.hist-tbmm-link:hover { text-decoration: underline; }
+.hist-loading, .hist-empty {
+  padding: 18px 14px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--mut);
+  font: 500 13.5px/1.5 var(--font-ui);
+  text-align: center;
+}
+.hist-timeline {
+  display: grid;
+  gap: 10px;
+  border-left: 2px solid var(--ln-s);
+  padding-left: 12px;
+  margin-left: 4px;
+}
+.hist-card {
+  position: relative;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--ln);
+  border-left: 3px solid var(--ln-s);
+}
+.hist-card.is-ilk { border-left-color: #2e8b57; }
+.hist-card.is-deg { border-left-color: var(--ac); }
+.hist-card.is-aym { border-left-color: #d94646; background: color-mix(in srgb, #d94646 6%, var(--surface)); }
+.hist-card.is-mulga { border-left-color: #9e6b3b; }
+.hist-card-hd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 7px;
+  font-family: var(--font-ui);
+}
+.hist-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 10.5px/1.4 var(--font-ui);
+  letter-spacing: 0.03em;
+}
+.badge-ilk { background: rgba(46, 139, 87, 0.16); color: #2f9e60; }
+.badge-deg { background: color-mix(in srgb, var(--ac) 16%, transparent); color: var(--ac); }
+.badge-aym { background: rgba(217, 70, 70, 0.18); color: #e05252; }
+.badge-mulga { background: rgba(158, 107, 59, 0.18); color: #c48b53; }
+.hist-date {
+  font: 600 12px/1 var(--font-ui);
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+.hist-ek, .hist-src {
+  font: 600 12.5px/1.3 var(--font-ui);
+  color: var(--tx);
+}
+.hist-card-body p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--tx);
+}
+.hist-card-body p:last-child { margin-bottom: 0; }
+.hist-muted { color: var(--mut) !important; font-style: italic; }
+.hist-aym-meta {
+  margin-bottom: 8px;
+  font: 600 12px/1.45 var(--font-ui);
+  color: #d95e5e;
+}
+.hist-aym-old {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #d94646 9%, var(--surface-2));
+  border: 1px dashed rgba(217, 70, 70, 0.45);
+}
+.hist-aym-old-hd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  font: 700 11.5px/1.3 var(--font-ui);
+  color: #e05252;
+}
+.hist-aym-old-hd span { font-weight: 500; color: var(--mut); }
+.hist-aym-old-body p {
+  margin: 0 0 5px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.hist-aym-old-body p:last-child { margin-bottom: 0; }
+.hist-aym-konu {
+  margin-top: 6px;
+  font: 400 12.5px/1.45 var(--font-ui);
+  color: var(--mut);
+}
+.hist-ext-link {
+  display: inline-block;
+  margin-top: 7px;
+  font: 600 12px/1 var(--font-ui);
+  color: var(--ac);
+  text-decoration: none;
+}
+.hist-ext-link:hover { text-decoration: underline; }
+
+/* Not editörü satır içi tablo şablon seçici */
+.note-tbl-picker {
+  margin: 6px 0 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--ln-s);
+  display: grid;
+  gap: 8px;
+}
+.note-tbl-picker[hidden] { display: none; }
+.ntp-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ntp-chip {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--ln-s);
+  background: var(--surface);
+  color: var(--tx);
+  font: 600 12px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+.ntp-chip:hover { border-color: var(--ac); color: var(--ac); }
+.ntp-chip.is-accent { border-color: var(--ac); background: color-mix(in srgb, var(--ac) 12%, var(--surface)); color: var(--ac); }
+.ntp-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font: 500 12.5px/1 var(--font-ui);
+  color: var(--mut);
+}
+.ntp-custom label { display: inline-flex; align-items: center; gap: 5px; }
+.ntp-custom input[type="number"] {
+  width: 52px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--ln-s);
+  background: var(--surface);
+  color: var(--tx);
+  font: 600 12.5px/1 var(--font-ui);
+}
+.ntp-chk input { accent-color: var(--ac); }
+
 @media (max-width: 560px) {
   .ntb-btn { padding: 0 6px; font-size: 11.5px; }
   .mlink-sel, .mlink-art { flex: 1 1 100%; }

@@ -1,4 +1,4 @@
-const CACHE = 'mevzuat-v14';
+const CACHE = 'mevzuat-v15';
 const ASSETS = [
   './',
   'index.html',
