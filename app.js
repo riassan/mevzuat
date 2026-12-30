@@ -20,7 +20,7 @@
   const sheetRoot = $('#sheet-root');
   const toastEl = $('#ts');
 
-  // ---- Varsayılan Çevrimdışı Çekirdek Paket (En çok kullanılan kanunlar + CBK'lar + eski/mülga halleri) ----
+  // ---- Varsayılan Çevrimdışı Çekirdek Paket (En çok kullanılan yürürlükteki kanunlar + CBK/KHK; mülga isteğe bağlı) ----
   const DEFAULT_FAVS = ['5237', '5271', '4721', '6098', '6100', '6102', '2004', '2709', '2577', '4857', 'cbk:1', '6502'];
   const CORE_LAW_NOS = new Set([
     '2709', '5237', '5271', '4721', '6098', '6100', '6102', '2004', '2577', '2576', '2575',
@@ -29,10 +29,8 @@
   ]);
   const CORE_CBK_NOS = new Set(['1', '2', '3', '4', '34']);
   const CORE_KHK_NOS = new Set(['233']);
-  // Çekirdek kanunların yürürlükten kalkmış selef kanunları (Eski TCK, BK, HUMK, CMUK, MK, TTK, İş)
-  const CORE_OLD_NOS = new Set(['765', '818', '1086', '1412', '743', '6762', '1475']);
 
-  const APP_V = 'v27';
+  const APP_V = 'v28';
 
   const getJSON = (k, def) => { try { const x = JSON.parse(localStorage.getItem(k) || 'null'); return x ?? def; } catch { return def; } };
   const setJSON = (k, val) => { try { localStorage.setItem(k, JSON.stringify(val)); } catch {} };
@@ -61,6 +59,8 @@
   let catalog = getJSON('catalog', []);
   let histIndex = getJSON('histIndex', null);
   let histSha = getJSON('histSha', {});
+  let gerekceIndex = getJSON('gerekceIndex', null);
+  let gerekceSha = getJSON('gerekceSha', {});
   try {
     if (localStorage.getItem('histFmtV') !== '2') {
       histSha = {};
@@ -69,6 +69,10 @@
     }
   } catch {}
   let histSyncedThisSession = false;
+  let gerekceSyncedThisSession = false;
+  let _docsCache = null;
+  let _docsBySlugCache = null;
+  const _invalidateDocsCache = () => { _docsCache = null; _docsBySlugCache = null; };
   let curArtCtx = null;
   let lastValidSel = null;
   let restoringSelection = false;
@@ -83,6 +87,7 @@
   const saveLinks = () => setJSON('links', links);
   const saveKGoc = () => setJSON('kGoc', kGoc);
   const saveHistSha = () => setJSON('histSha', histSha);
+  const saveGerekceSha = () => setJSON('gerekceSha', gerekceSha);
 
   // ---- Zengin Vurgu & Renk Eşlemesi (k betiği ile birebir uyumlu) ----
   const HL_COLOR_NORM = { r: 'r', k: 'r', g: 'g', y: 'y', s: 'y', m: 'm', t: 't', c: 't' };
@@ -1259,6 +1264,7 @@
       ['L', 'Elle bağlantı ekle'],
       ['n', 'Maddeye not ekle'],
       ['t', 'Değişiklik tarihçesi'],
+      ['G', 'Kanun ve madde gerekçesi'],
       ['g', 'Görünüm & vurgu canlılığı'],
       ['e', 'Ezber modu (aç/kapat)'],
       ['p', 'Parasal rozetler (aç/kapat)'],
@@ -1362,6 +1368,10 @@
     if (!doc) return '';
     if (doc.type === 'CB_KARARNAME') return 'cbk:' + doc.no;
     if (doc.type === 'KHK') return 'khk:' + doc.no;
+    const slug = doc.k || doc.f || '';
+    if (doc.mulga || doc.type === 'MULGA' || (slug && MU_SLUG.test(slug))) {
+      return 'mulga:' + (doc.no || slug);
+    }
     return String(doc.no || '');
   }
 
@@ -1384,10 +1394,8 @@
     if (t === 'CB_KARARNAME') return CORE_CBK_NOS.has(no) || favSet.has('cbk:' + no);
     if (t === 'KHK') return CORE_KHK_NOS.has(no) || favSet.has('khk:' + no);
     if (t === 'MULGA' || d.mulga) {
-      // Çekirdek kanunların mülga hükümler arşivi veya eski selef kanunları (765, 818, 1086, 1412, 743, 6762, 1475)
-      if (CORE_OLD_NOS.has(no) || favSet.has(no)) return true;
-      if ((CORE_LAW_NOS.has(no) || favSet.has(no)) && MU_SLUG.test(d.k)) return true;
-      return false;
+      // Mülga kanunlar ve arşivler artık otomatik indirilmez; yalnızca kullanıcı yıldızladıysa pakette tutulur
+      return favSet.has('mulga:' + no) || favSet.has(d.k);
     }
     return CORE_LAW_NOS.has(no) || favSet.has(no);
   }
@@ -1400,10 +1408,12 @@
       const mulga = Boolean(x.mulga || type === 'MULGA' || MU_SLUG.test(x.k));
       return { ...x, no, type, mulga };
     });
+    _invalidateDocsCache();
     return ALL_META;
   }
 
   function allDocuments() {
+    if (_docsCache) return _docsCache;
     const bySlug = new Map();
     for (const c of catalog) {
       bySlug.set(c.k, { ...c, offline: false });
@@ -1422,7 +1432,14 @@
         offline: true,
       });
     }
-    return [...bySlug.values()].sort((a, b) => (parseInt(a.no, 10) || 1e9) - (parseInt(b.no, 10) || 1e9) || norm(a.title).localeCompare(norm(b.title)));
+    _docsBySlugCache = bySlug;
+    _docsCache = [...bySlug.values()].sort((a, b) => (parseInt(a.no, 10) || 1e9) - (parseInt(b.no, 10) || 1e9) || norm(a.title).localeCompare(norm(b.title)));
+    return _docsCache;
+  }
+
+  function allDocsBySlug() {
+    if (!_docsBySlugCache) allDocuments();
+    return _docsBySlugCache;
   }
 
   function pickDoc(no, list, preferType = 'KANUN') {
@@ -1455,6 +1472,7 @@
     const s = String(favId);
     if (s.startsWith('cbk:')) return pickDoc(s.slice(4), docs, 'CB_KARARNAME');
     if (s.startsWith('khk:')) return pickDoc(s.slice(4), docs, 'KHK');
+    if (s.startsWith('mulga:')) return pickDoc(s.slice(6), docs, 'MULGA') || docs.find((d) => d.k === s.slice(6)) || null;
     return pickDoc(s, docs, 'KANUN');
   }
 
@@ -1566,6 +1584,7 @@
       }
       if (parsed.length) {
         catalog = parsed;
+        _invalidateDocsCache();
         setJSON('catalog', catalog);
       }
       return parsed;
@@ -1618,6 +1637,36 @@
     return { total: todo.length, ok: done - err, err };
   }
 
+  function _slugHasUserData(slug) {
+    const pfx = slug + '|';
+    for (const k of Object.keys(hl)) { if (k.startsWith(pfx) && Array.isArray(hl[k]) && hl[k].length) return true; }
+    for (const k of Object.keys(notes)) { if (k.startsWith(pfx) && Array.isArray(notes[k]) && notes[k].length) return true; }
+    for (const [k, lst] of Object.entries(links)) {
+      if (!Array.isArray(lst) || !lst.length) continue;
+      if (k.startsWith(pfx)) return true;
+      if (lst.some((r) => r && r.hl === slug)) return true;
+    }
+    return false;
+  }
+
+  async function cleanupAutoMulgaOnce() {
+    if (localStorage.getItem('coreInitV4') === '1') return 0;
+    const favSet = new Set(getFavs());
+    let removed = 0;
+    for (const m of ALL_META) {
+      if (!m || !m.k || m.k.startsWith('yerel-')) continue;
+      if (!(m.mulga || m.type === 'MULGA' || MU_SLUG.test(m.k))) continue;
+      if (favSet.has(favIdOf(m)) || favSet.has(m.k) || _slugHasUserData(m.k)) continue;
+      try {
+        await deleteDoc(m.k);
+        PARSED_CACHE.delete(m.k);
+        removed++;
+      } catch { /* ignore */ }
+    }
+    if (removed) await refreshMeta();
+    return removed;
+  }
+
   function updateBgBanner() {
     const el = $('#bg-sync-banner');
     if (!el) return;
@@ -1633,12 +1682,18 @@
     if (!navigator.onLine) return;
     if (bgSyncState && bgSyncState.running) return;
     await refreshMeta();
-    // İlk açılışta veya varsayılan çekirdek paket henüz kurulmadıysa arka planda sadece çekirdek paketi indir
-    const alreadyInit = localStorage.getItem('coreInitV3') === '1';
+    const alreadyInit = localStorage.getItem('coreInitV4') === '1';
+    if (!alreadyInit) {
+      await cleanupAutoMulgaOnce();
+    }
     if (alreadyInit && ALL_META.length >= 15) {
       if (!histSyncedThisSession && Object.keys(histSha).length < 20) {
         histSyncedThisSession = true;
         syncHistories(null).catch(() => {});
+      }
+      if (!gerekceSyncedThisSession && Object.keys(gerekceSha).length < 15) {
+        gerekceSyncedThisSession = true;
+        syncGerekceler(ALL_META.filter((m) => !m.mulga).map((m) => m.k)).catch(() => {});
       }
       return;
     }
@@ -1654,7 +1709,7 @@
     });
     bgSyncState = null;
     updateBgBanner();
-    if (res.err === 0) localStorage.setItem('coreInitV3', '1');
+    if (res.err === 0) localStorage.setItem('coreInitV4', '1');
     if (res.ok > 0) {
       toast(`Varsayılan paket hazır (${res.ok} belge)`);
       if (curView === 'h' && !($('#fq') && $('#fq').value.trim())) renderHome();
@@ -1662,6 +1717,10 @@
     if (!histSyncedThisSession && navigator.onLine && Object.keys(histSha).length < 20) {
       histSyncedThisSession = true;
       syncHistories(null).catch(() => {});
+    }
+    if (!gerekceSyncedThisSession && navigator.onLine && Object.keys(gerekceSha).length < 15) {
+      gerekceSyncedThisSession = true;
+      syncGerekceler(bundle.map((d) => d.k)).catch(() => {});
     }
   }
 
@@ -1679,13 +1738,6 @@
         toast('İndiriliyor…');
         const md = await downloadLawBySlug(slug, catItem);
         rec = { k: slug, md };
-        // Eğer bu kanunun katalogda mülga hükümler arşivi varsa arka planda onu da çek
-        if (catItem && !catItem.mulga && catItem.no) {
-          const mulgaArch = catalog.find((x) => x.k !== slug && x.no === catItem.no && MU_SLUG.test(x.k));
-          if (mulgaArch && !ALL_META.some((m) => m.k === mulgaArch.k)) {
-            downloadLawBySlug(mulgaArch.k, mulgaArch).then(() => PARSED_CACHE.delete(slug)).catch(() => {});
-          }
-        }
       } catch {
         return null;
       }
@@ -3122,6 +3174,333 @@
     }));
     saveHistSha();
     return { total: todo.length, ok: done - err, err };
+  }
+
+  // ---- TBMM Kanun Gerekçeleri (Genel + Madde Gerekçesi + Teselsül + Komisyon Notu) ----
+  const GEREKCE_CACHE = new Map();
+
+  function hasGerekceFor(slug) {
+    if (!slug) return false;
+    if (GEREKCE_CACHE.has(slug)) {
+      const c = GEREKCE_CACHE.get(slug);
+      return Boolean(c && !c.missing);
+    }
+    if (gerekceSha && gerekceSha[slug]) return true;
+    if (gerekceIndex && gerekceIndex.laws && gerekceIndex.laws[slug]) return true;
+    return false;
+  }
+
+  async function loadGerekce(slug, force = false) {
+    if (!slug) return null;
+    const idbKey = '__gerekce__:' + slug;
+    if (!force && GEREKCE_CACHE.has(slug)) {
+      const cached = GEREKCE_CACHE.get(slug);
+      if (!cached || !cached.missing || (Date.now() - (cached.checkedAt || 0) < 6 * 3600 * 1000)) {
+        return cached.missing ? null : cached;
+      }
+    }
+    if (!force) {
+      try {
+        const rec = await getF(idbKey);
+        if (rec && rec.md) {
+          const parsed = JSON.parse(rec.md);
+          if (parsed && !parsed.missing) {
+            GEREKCE_CACHE.set(slug, parsed);
+            return parsed;
+          }
+          if (parsed && parsed.missing && (Date.now() - (parsed.checkedAt || 0) < 6 * 3600 * 1000)) {
+            GEREKCE_CACHE.set(slug, parsed);
+            return null;
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    if (!navigator.onLine) return null;
+    const { repo, br } = cfg();
+    const url = `https://raw.githubusercontent.com/${repo}/${br}/kanunlar/${encodeURIComponent(slug)}/gerekce.json`;
+    try {
+      const res = await fetch(url, force ? { cache: 'no-store' } : undefined);
+      if (res.status === 404) {
+        const miss = { missing: true, checkedAt: Date.now() };
+        GEREKCE_CACHE.set(slug, miss);
+        try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(miss) })); } catch { /* ignore */ }
+        return null;
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && typeof data === 'object' && (data.maddeler || data.genel_gerekce)) {
+        GEREKCE_CACHE.set(slug, data);
+        const idxEntry = gerekceIndex && gerekceIndex.laws && gerekceIndex.laws[slug];
+        gerekceSha[slug] = (idxEntry && idxEntry.gerekce_sha256) || String(data.generated_at || Date.now());
+        saveGerekceSha();
+        try { await dbTx('f', 'readwrite', (s) => s.put({ k: idbKey, md: JSON.stringify(data) })); } catch { /* ignore */ }
+        return data;
+      }
+      return null;
+    } catch {
+      try {
+        const rec = await getF(idbKey);
+        if (rec && rec.md) {
+          const parsed = JSON.parse(rec.md);
+          if (parsed && !parsed.missing) return parsed;
+        }
+      } catch { /* ignore */ }
+      return null;
+    }
+  }
+
+  async function fetchGerekceIndex(silent = true) {
+    if (!navigator.onLine) return gerekceIndex;
+    const { repo, br } = cfg();
+    const url = `https://raw.githubusercontent.com/${repo}/${br}/gerekce-indeks.json`;
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (data && data.laws && typeof data.laws === 'object') {
+        gerekceIndex = data;
+        setJSON('gerekceIndex', data);
+        return data;
+      }
+    } catch (e) {
+      if (!silent) toast('Gerekçe indeksi alınamadı: ' + e.message);
+    }
+    return gerekceIndex;
+  }
+
+  async function syncGerekceler(targetSlugs = null, onProgress = null) {
+    if (!navigator.onLine) return { total: 0, ok: 0, err: 0 };
+    const idx = await fetchGerekceIndex(true);
+    if (!idx || !idx.laws) return { total: 0, ok: 0, err: 0 };
+    const allSlugs = Object.keys(idx.laws);
+    const candidates = targetSlugs
+      ? allSlugs.filter((s) => targetSlugs.includes(s))
+      : allSlugs;
+    const todo = [];
+    for (const slug of candidates) {
+      const info = idx.laws[slug] || {};
+      const remoteSha = info.gerekce_sha256;
+      const hasSha = remoteSha && gerekceSha[slug] === remoteSha;
+      if (hasSha) {
+        try {
+          const rec = await getF('__gerekce__:' + slug);
+          if (rec && rec.md) continue;
+        } catch { /* indirmeye ekle */ }
+      }
+      todo.push(slug);
+    }
+    if (!todo.length) return { total: 0, ok: 0, err: 0 };
+    const { repo, br } = cfg();
+    let done = 0, err = 0;
+    const queue = [...todo];
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (queue.length) {
+        const slug = queue.shift();
+        const url = `https://raw.githubusercontent.com/${repo}/${br}/kanunlar/${encodeURIComponent(slug)}/gerekce.json`;
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data && typeof data === 'object' && (data.maddeler || data.genel_gerekce)) {
+            GEREKCE_CACHE.set(slug, data);
+            await dbTx('f', 'readwrite', (s) => s.put({ k: '__gerekce__:' + slug, md: JSON.stringify(data) }));
+            const info = idx.laws[slug] || {};
+            gerekceSha[slug] = info.gerekce_sha256 || String(data.generated_at || Date.now());
+          } else {
+            err++;
+          }
+        } catch {
+          err++;
+        }
+        done++;
+        if (onProgress) onProgress(done, todo.length, err);
+      }
+    }));
+    saveGerekceSha();
+    return { total: todo.length, ok: done - err, err };
+  }
+
+  function _gerekceHighlightHtml(rawText, q) {
+    const clean = String(rawText || '');
+    if (!q) return { html: esc(clean), hits: 0 };
+    const nq = norm(q).trim();
+    if (!nq) return { html: esc(clean), hits: 0 };
+    const nc = norm(clean);
+    let idx = nc.indexOf(nq);
+    if (idx < 0) return { html: esc(clean), hits: 0 };
+    let out = '';
+    let pos = 0;
+    let hits = 0;
+    while (idx >= 0 && hits < 120) {
+      out += esc(clean.slice(pos, idx));
+      out += `<mark class="gk-hit">${esc(clean.slice(idx, idx + nq.length))}</mark>`;
+      pos = idx + nq.length;
+      hits++;
+      idx = nc.indexOf(nq, pos);
+    }
+    out += esc(clean.slice(pos));
+    return { html: out, hits };
+  }
+
+  function _renderGerekceParas(text, q = '') {
+    const raw = String(text || '').trim();
+    if (!raw) return { html: '', hits: 0 };
+    const paras = raw.split(/\n{2,}|\n/).map((x) => x.trim()).filter(Boolean);
+    let totalHits = 0;
+    const html = paras.map((p) => {
+      const isSub = p.length <= 92 && (
+        /^(?:[IVXLC]+[.)]|[A-ZÇĞİÖŞÜ][.)]|\d+[.)])\s+[A-ZÇĞİÖŞÜ]/.test(p)
+        || (p === p.toLocaleUpperCase('tr') && p.length >= 4 && !/[.;]$/.test(p))
+      );
+      const { html: inner, hits } = _gerekceHighlightHtml(p, q);
+      totalHits += hits;
+      return `<p${isSub ? ' class="is-subhead"' : ''}>${inner}</p>`;
+    }).join('');
+    return { html, hits: totalHits };
+  }
+
+  function openGerekceSheet(law, art = null) {
+    let data = GEREKCE_CACHE.get(law.f);
+    if (data && data.missing) data = null;
+    let loading = !GEREKCE_CACHE.has(law.f) && !law.mulga;
+    const getArtRec = (d) => (d && art && d.maddeler ? d.maddeler[art.k] : null);
+    let tab = art ? ((getArtRec(data) || loading) ? 'madde' : 'genel') : 'genel';
+    let q = '';
+
+    openSheet({
+      title: art ? `Gerekçe · ${etiket(art.k, law)}` : 'Genel Gerekçe',
+      subtitle: trTitle(law.t),
+      bodyHtml: `
+        ${art ? `<div class="tabs" id="gk-tabs">
+          <button class="tab-btn${tab === 'madde' ? ' is-on' : ''}" data-gktab="madde">Madde Gerekçesi</button>
+          <button class="tab-btn${tab === 'genel' ? ' is-on' : ''}" data-gktab="genel">Genel Gerekçe</button>
+        </div>` : ''}
+        <div id="gk-pane"></div>`,
+      onMount: (body) => {
+        const pane = $('#gk-pane', body);
+        const tabsEl = $('#gk-tabs', body);
+
+        const draw = () => {
+          if (tabsEl) {
+            tabsEl.querySelectorAll('[data-gktab]').forEach((b) => b.classList.toggle('is-on', b.dataset.gktab === tab));
+          }
+          if (loading) {
+            pane.innerHTML = '<div class="hist-loading">TBMM kanun gerekçesi yükleniyor…</div>';
+            return;
+          }
+          if (!data) {
+            pane.innerHTML = `<div class="hist-empty">
+              ${navigator.onLine
+                ? 'Bu kanun için TBMM gerekçe kaydı henüz bulunamadı.'
+                : 'Çevrimdışı mod — bu kanunun TBMM gerekçesi cihazda henüz kayıtlı değil. Çevrimiçi olduğunuzda Ayarlar’dan <strong>Kanun Gerekçelerini Çevrimdışı İndir</strong> ile kaydedebilirsiniz.'}
+              <div style="margin-top:8px"><button type="button" class="btn btn-sm" id="gk-refresh">↻ GitHub'dan Kontrol Et</button></div>
+            </div>`;
+            const rb = $('#gk-refresh', pane);
+            if (rb) rb.onclick = async () => {
+              if (!navigator.onLine) { toast('Çevrimdışı: İnternet gerekli'); return; }
+              loading = true; draw();
+              data = await loadGerekce(law.f, true);
+              loading = false;
+              if (art && !getArtRec(data)) tab = 'genel';
+              draw();
+            };
+            return;
+          }
+
+          const ky = data.kaynak || {};
+          const ssParts = [];
+          if (ky.donem) ssParts.push(`Dönem ${ky.donem}`);
+          if (ky.sira_sayisi) ssParts.push(`S. Sayısı ${ky.sira_sayisi}`);
+          const artRec = getArtRec(data);
+          const tbmmUrl = (tab === 'genel' && ky.genel_url) ? ky.genel_url : (ky.url || ky.teklif_url || '');
+          const isTasariShifted = Boolean(tab === 'madde' && artRec && artRec.tasari_madde && String(artRec.tasari_madde) !== String(art.k));
+
+          const metaBarHtml = `<div class="gerekce-meta-bar">
+            <span class="gerekce-ss-pill">TBMM${ssParts.length ? ' · ' + esc(ssParts.join(' · ')) : ''}</span>
+            ${isTasariShifted ? `<span class="gerekce-teselsul-pill" title="Tasarı/Komisyon madde numarası ile kabul edilen kanun madde numarası arasındaki teselsül eşleşmesi">${String(artRec.tasari_madde).startsWith('Kom.') ? `Komisyon m.${esc(String(artRec.tasari_madde).slice(4))}` : `Tasarı m.${esc(artRec.tasari_madde)}`} → Kanun m.${esc(art.k)}</span>` : ''}
+            <span class="gerekce-meta-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="gk-copy">Kopyala</button>
+              <button type="button" class="btn btn-sm btn-ghost" id="gk-refresh" title="Yenile">↻</button>
+              ${tbmmUrl ? `<a class="gerekce-ext-link" href="${esc(tbmmUrl)}" target="_blank" rel="noopener noreferrer">TBMM ↗</a>` : ''}
+            </span>
+          </div>`;
+
+          let noticeHtml = '';
+          let komHtml = '';
+          let activeText = '';
+          if (tab === 'madde') {
+            if (artRec && artRec.metin) {
+              activeText = artRec.metin;
+              if (artRec.komisyon_notu) {
+                komHtml = `<div class="gerekce-komisyon-box"><div class="gerekce-komisyon-hd">Komisyon Raporu Notu</div><div>${esc(artRec.komisyon_notu)}</div></div>`;
+              }
+            } else {
+              noticeHtml = `<div class="gerekce-notice">Bu madde (${esc(etiket(art.k, law))}) için ilk TBMM Sıra Sayısı gerekçesi bulunamadı. Sonradan eklenen (Ek/Geçici) veya yeniden düzenlenen bir madde olabilir. Aşağıdan <b>Genel Gerekçe</b> sekmesine geçebilirsiniz.</div>`;
+              activeText = '';
+            }
+          } else {
+            if (art && !artRec) {
+              noticeHtml = `<div class="gerekce-notice">${esc(etiket(art.k, law))} için ayrı madde gerekçesi yer almadığından kanunun <b>Genel Gerekçe</b> metni gösteriliyor.</div>`;
+            }
+            activeText = data.genel_gerekce || '';
+          }
+
+          const showSearch = activeText.length > 400;
+          const rendered = _renderGerekceParas(activeText, q);
+          const bodyContent = activeText
+            ? `<div class="gerekce-body" id="gk-body">${rendered.html}</div>`
+            : `<div class="hist-empty">${tab === 'madde' ? 'Madde gerekçesi kaydı yok.' : 'Bu kaynakta Genel Gerekçe metni yer almıyor.'}</div>`;
+
+          pane.innerHTML = metaBarHtml + noticeHtml +
+            (showSearch ? `<div class="gerekce-search-row"><input id="gk-search" class="field" type="search" placeholder="Gerekçe içinde ara…" value="${esc(q)}"><span class="gerekce-hit-count" id="gk-hits">${q ? `${rendered.hits} eşleşme` : ''}</span></div>` : '') +
+            komHtml + bodyContent;
+
+          const srch = $('#gk-search', pane);
+          if (srch) {
+            srch.oninput = () => {
+              q = srch.value;
+              const r = _renderGerekceParas(activeText, q);
+              const bEl = $('#gk-body', pane);
+              if (bEl) bEl.innerHTML = r.html;
+              const hEl = $('#gk-hits', pane);
+              if (hEl) hEl.textContent = q.trim() ? `${r.hits} eşleşme` : '';
+            };
+          }
+          const cp = $('#gk-copy', pane);
+          if (cp) cp.onclick = () => {
+            if (!activeText) { toast('Kopyalanacak metin yok'); return; }
+            const head = `${trTitle(law.t)} — ${tab === 'madde' && art ? `${etiket(art.k, law)} Gerekçesi` : 'Genel Gerekçe'}`;
+            navigator.clipboard.writeText(`${head}\n\n${activeText}`).then(() => toast('Gerekçe kopyalandı'));
+          };
+          const rf = $('#gk-refresh', pane);
+          if (rf) rf.onclick = async () => {
+            if (!navigator.onLine) { toast('Çevrimdışı: İnternet gerekli'); return; }
+            loading = true; draw();
+            data = await loadGerekce(law.f, true);
+            loading = false; draw();
+          };
+        };
+
+        if (tabsEl) {
+          tabsEl.onclick = (e) => {
+            const b = e.target.closest('[data-gktab]');
+            if (!b) return;
+            tab = b.dataset.gktab;
+            draw();
+          };
+        }
+
+        draw();
+        if (loading) {
+          loadGerekce(law.f, false).then((loaded) => {
+            data = loaded;
+            loading = false;
+            if (art && data && !getArtRec(data)) tab = 'genel';
+            draw();
+          });
+        }
+      },
+    });
   }
 
   // ---- Türkçe Mevzuat Fark (Diff) Motoru ----
@@ -4764,6 +5143,7 @@
         <span class="law-stat">${artCount} madde${ctCount ? ` · ${ctCount} cetvel` : ''} · ${fnCount} dipnot${law.mulga ? ' · Mülga/Eski' : ''}</span>
         ${ctCount ? `<button class="btn btn-sm ct-nav-btn" id="cetvel-btn">⊞ Cetveller (${ctCount})</button>` : ''}
         ${hasParasal ? `<a class="btn btn-sm" href="#/parasal/${esc(law.no)}" style="text-decoration:none;color:var(--g)">₺ Parasal</a>` : ''}
+        ${!law.mulga && hasGerekceFor(law.f) ? `<button class="btn btn-sm btn-gerekce" id="gerekce-law-btn">📜 Genel Gerekçe</button>` : ''}
         ${fid ? `<button class="btn btn-sm" id="fav-btn">${isFav() ? '★ Sık Kullanılan' : '☆ Sık Kullan'}</button>` : ''}
         ${law.genelFns.length ? `<button class="btn btn-sm" id="gen-fn-btn">Genel Dipnot (${law.genelFns.length})</button>` : ''}
       </div>
@@ -4782,6 +5162,9 @@
       ${ctStripHtml}
       <div id="rs"></div>`;
 
+    if ($('#gerekce-law-btn')) {
+      $('#gerekce-law-btn').onclick = () => openGerekceSheet(law, null);
+    }
     if ($('#cetvel-btn')) {
       $('#cetvel-btn').onclick = () => openTocSheet(law, '', 'cetvel');
     }
@@ -4990,8 +5373,7 @@
     const artNotes = notes[mk] || [];
     const manOut = getOutgoingLinks(law.f, a.k);
     const manIn = getIncomingLinks(law.f, a.k);
-    const docs = allDocuments();
-    const bySlug = new Map(docs.map((x) => [x.k, x]));
+    const bySlug = allDocsBySlug();
     const hasLocal = (key) => law.idx[key] != null;
     const c = cfg();
     const kwOn = c.kwOn;
@@ -5174,7 +5556,8 @@
           </div>
           <div class="art-meta-row">
             <span>${counterText}${sonDegText ? ` · ${sonDegText}` : ''}</span>
-            <span style="display:inline-flex;align-items:center;gap:2px;margin-left:auto">
+            <span style="display:inline-flex;align-items:center;gap:2px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end">
+              ${!law.mulga && !a.cetvel && (hasGerekceFor(law.f) || (!gerekceIndex && !law.f.startsWith('yerel-'))) ? `<button class="btn btn-sm btn-ghost btn-gerekce-art" id="btn-gerekce" title="TBMM Kanun ve Madde Gerekçesi (Shift+G)">📜 Gerekçe</button>` : ''}
               <button class="btn btn-sm btn-ghost appear-btn" id="btn-appear" title="Okuma görünümü ve vurgu canlılığı (g)">Aa</button>
               <button class="btn btn-sm btn-ghost" id="btn-copy-art">${IC.copy} Kopyala</button>
               <button class="btn btn-sm btn-ghost" id="btn-add-link">${IC.link} Bağlantı</button>
@@ -5238,6 +5621,7 @@
     $('#dk-conn').onclick = () => openConnectionsSheet(law, a);
     $('#dk-hist').onclick = () => openHistorySheet(law, a);
 
+    if ($('#btn-gerekce')) $('#btn-gerekce').onclick = () => openGerekceSheet(law, a);
     $('#btn-appear').onclick = openAppearanceSheet;
     $('#btn-copy-art').onclick = () => {
       const txt = `${trTitle(law.t)} — ${lbl}${a.title ? ' (' + a.title + ')' : ''}\n\n${a.paras.join('\n')}`;
@@ -6146,8 +6530,8 @@
       <div class="setting-card">
         <h3>Çevrimdışı Paket & Depo</h3>
         <p class="setting-desc">
-          Cihazda: <b>${kanunC}</b> kanun · <b>${cbkC}</b> CBK/KHK · <b>${mulgaC}</b> mülga · <b>${Object.keys(histSha).length}</b> tarihçe (~${mb} MB)<br>
-          Katalog: <b>${catalog.length}</b> belge (eksik olanlar tıklandığında anlık indirilir)
+          Cihazda: <b>${kanunC}</b> kanun · <b>${cbkC}</b> CBK/KHK · <b>${mulgaC}</b> mülga · <b>${Object.keys(histSha).length}</b> tarihçe · <b>${Object.keys(gerekceSha).length}</b> gerekçe (~${mb} MB)<br>
+          Katalog: <b>${catalog.length}</b> belge (mülga ve diğer belgeler tıklandığında anlık indirilir)
         </p>
         <div style="display:grid;gap:8px;margin-bottom:10px">
           <input id="rp" class="field" placeholder="kullanici/depo" value="${esc(c.repo)}">
@@ -6157,7 +6541,10 @@
           <button class="btn btn-primary" id="sync-core">Varsayılan Paketi Güncelle</button>
           <button class="btn" id="prune-core">Arşivi Sadeleştir</button>
         </div>
-        <button class="btn btn-sm" id="sync-hist" style="width:100%;margin-bottom:8px">Tarihçeleri Çevrimdışı İndir (TBMM &amp; AYM)</button>
+        <div class="seg-group" style="margin-bottom:8px">
+          <button class="btn btn-sm" id="sync-hist">Tarihçeleri İndir (TBMM/AYM)</button>
+          <button class="btn btn-sm" id="sync-gerekce">Gerekçeleri İndir (TBMM)</button>
+        </div>
         <button class="btn btn-ghost btn-sm" id="sync-all" style="width:100%">Tüm Depoyu Çevrimdışı İndir (${catalog.length || '1200+'} belge)</button>
         <div class="progress-bar" id="pg-wrap" hidden><div class="progress-fill" id="pg-fill"></div></div>
         <p id="lg" class="setting-desc" style="margin:8px 0 0"></p>
@@ -6261,22 +6648,27 @@
 
       const targetDocs = onlyCore ? docs.filter(isDefaultBundleDoc) : docs;
       const res = await syncDocs(targetDocs, (done, total, err) => {
-        pgFill.style.width = Math.round((done / total) * 80) + '%';
+        pgFill.style.width = Math.round((done / total) * 65) + '%';
         lg(`İndiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
       });
       lg('TBMM & AYM tarihçeleri kontrol ediliyor…');
       const hRes = await syncHistories(onlyCore ? targetDocs.map((d) => d.k) : null, (done, total, err) => {
-        pgFill.style.width = (80 + Math.round((done / total) * 20)) + '%';
+        pgFill.style.width = (65 + Math.round((done / total) * 18)) + '%';
         lg(`Tarihçeler indiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
       });
+      lg('TBMM kanun gerekçeleri kontrol ediliyor…');
+      const gRes = await syncGerekceler(onlyCore ? targetDocs.map((d) => d.k) : null, (done, total, err) => {
+        pgFill.style.width = (83 + Math.round((done / total) * 17)) + '%';
+        lg(`Gerekçeler indiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
+      });
       pgFill.style.width = '100%';
-      if (onlyCore && res.err === 0) localStorage.setItem('coreInitV3', '1');
-      if (res.total === 0 && hRes.total === 0) {
-        lg('Seçili paket ve tarihçeler zaten güncel ✓');
+      if (onlyCore && res.err === 0) localStorage.setItem('coreInitV4', '1');
+      if (res.total === 0 && hRes.total === 0 && gRes.total === 0) {
+        lg('Seçili paket, tarihçeler ve gerekçeler zaten güncel ✓');
         toast('Her şey güncel');
       } else {
-        lg(`Tamamlandı: ${res.ok} belge · ${hRes.ok} tarihçe güncellendi${(res.err + hRes.err) ? `, ${res.err + hRes.err} hata` : ''} ✓`);
-        toast(`${res.ok} belge · ${hRes.ok} tarihçe güncellendi`);
+        lg(`Tamamlandı: ${res.ok} belge · ${hRes.ok} tarihçe · ${gRes.ok} gerekçe güncellendi${(res.err + hRes.err + gRes.err) ? `, ${res.err + hRes.err + gRes.err} hata` : ''} ✓`);
+        toast(`${res.ok} belge · ${hRes.ok} tarihçe · ${gRes.ok} gerekçe`);
       }
       renderSettings();
     };
@@ -6303,23 +6695,47 @@
       }
       renderSettings();
     };
+    $('#sync-gerekce').onclick = async () => {
+      if (!navigator.onLine) { toast('Çevrimdışı: İndirmek için internet gerekli'); return; }
+      const pgWrap = $('#pg-wrap'), pgFill = $('#pg-fill');
+      const lg = (t) => { $('#lg').textContent = t; };
+      pgWrap.hidden = false; pgFill.style.width = '8%';
+      lg('Gerekçe indeksi alınıyor…');
+      const gRes = await syncGerekceler(null, (done, total, err) => {
+        pgFill.style.width = Math.round((done / total) * 100) + '%';
+        lg(`Gerekçeler indiriliyor: ${done} / ${total}${err ? ` (${err} hata)` : ''}`);
+      });
+      pgFill.style.width = '100%';
+      if (gRes.total === 0) {
+        lg('Tüm TBMM kanun gerekçeleri zaten cihazda güncel ✓');
+        toast('Gerekçeler güncel');
+      } else {
+        lg(`Tamamlandı: ${gRes.ok} gerekçe çevrimdışı kaydedildi${gRes.err ? `, ${gRes.err} hata` : ''} ✓`);
+        toast(`${gRes.ok} gerekçe kaydedildi`);
+      }
+      renderSettings();
+    };
 
     $('#prune-core').onclick = async () => {
       await refreshMeta();
       let removed = 0;
       let histChanged = false;
+      let gerekceChanged = false;
       for (const m of ALL_META) {
         if (m.k.startsWith('yerel-')) continue;
         if (!isDefaultBundleDoc(m)) {
           await deleteDoc(m.k);
-          try { await dbTx('f', 'readwrite', (f) => f.delete('__hist__:' + m.k)); } catch { /* ignore */ }
+          try { await dbTx('f', 'readwrite', (f) => { f.delete('__hist__:' + m.k); f.delete('__gerekce__:' + m.k); }); } catch { /* ignore */ }
           TARIHCE_CACHE.delete(m.k);
+          GEREKCE_CACHE.delete(m.k);
           if (m.k in histSha) { delete histSha[m.k]; histChanged = true; }
+          if (m.k in gerekceSha) { delete gerekceSha[m.k]; gerekceChanged = true; }
           PARSED_CACHE.delete(m.k);
           removed++;
         }
       }
       if (histChanged) saveHistSha();
+      if (gerekceChanged) saveGerekceSha();
       await refreshMeta();
       toast(removed ? `${removed} ek belge temizlendi; çekirdek paket korundu` : 'Arşiv zaten sade ✓');
       renderSettings();
@@ -6461,6 +6877,10 @@
         if (e.key === 'ArrowLeft') { const b = $('#dk-pv'); if (b) b.click(); }
         else if (e.key === 'ArrowRight') { const b = $('#dk-nx'); if (b) b.click(); }
         else if (e.key === 't') openHistorySheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
+        else if (e.key === 'G') {
+          const art = curLaw.arts[curLaw.idx[curKey]];
+          if (!curLaw.mulga && art && !art.cetvel) openGerekceSheet(curLaw, art);
+        }
         else if (e.key === 'l' || e.key === 'a') openConnectionsSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
         else if (e.key === 'L') openManualLinkSheet(curLaw, curLaw.arts[curLaw.idx[curKey]]);
         else if (e.key === 'n') openNoteEditor(curLaw.f, curKey);

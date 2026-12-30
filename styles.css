@@ -1167,14 +1167,25 @@ a.xref-ext:hover { background: rgba(13, 116, 107, 0.2); }
 }
 .seg-group {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
-.seg-group .btn { flex: 1; }
+.seg-group .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+  text-align: center;
+}
 .seg-group .btn.is-on {
   background: var(--ac-soft);
   border-color: var(--ac);
   color: var(--ac);
   font-weight: 600;
+}
+@media (max-width: 560px) {
+  .setting-card { padding: 14px; }
+  .setting-card .seg-group .btn { flex: 1 1 140px; }
+  .setting-card .field { max-width: 100%; }
 }
 
 .progress-bar {
@@ -2826,6 +2837,144 @@ ins.hist-diff-ins {
   .hist-diff-legend { flex: 1 1 100%; order: 3; }
   .hist-card-body p { font-size: 13.5px; line-height: 1.52; }
   .hist-copy-btn { margin-left: 0; }
+}
+
+/* ---- TBMM Kanun Gerekçeleri Paneli ---- */
+.btn-gerekce, .btn-gerekce-art {
+  color: var(--ac);
+}
+.gerekce-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--ln-s);
+  font: 500 12px/1.35 var(--font-ui);
+  color: var(--mut);
+}
+.gerekce-ss-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ac) 14%, var(--surface));
+  color: var(--ac);
+  font: 600 11.5px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+.gerekce-teselsul-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #d97706 16%, var(--surface));
+  color: #b45309;
+  font: 600 11.5px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+:root[data-theme="dark"] .gerekce-teselsul-pill { color: #fbbf24; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) .gerekce-teselsul-pill { color: #fbbf24; }
+}
+.gerekce-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.gerekce-ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 600 11.5px/1.2 var(--font-ui);
+  color: var(--ac);
+  text-decoration: none;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ac) 30%, var(--ln));
+  background: color-mix(in srgb, var(--ac) 7%, var(--surface));
+}
+.gerekce-ext-link:hover { text-decoration: underline; }
+.gerekce-komisyon-box {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border-left: 3px solid #d97706;
+  background: color-mix(in srgb, #d97706 8%, var(--surface));
+  font: 400 13px/1.5 var(--font-ui);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.gerekce-komisyon-hd {
+  font: 700 11px/1.2 var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #b45309;
+  margin-bottom: 4px;
+}
+:root[data-theme="dark"] .gerekce-komisyon-hd { color: #fbbf24; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme="sepia"]) .gerekce-komisyon-hd { color: #fbbf24; }
+}
+.gerekce-notice {
+  margin: 0 0 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px dashed var(--ln-s);
+  font: 400 12.5px/1.45 var(--font-ui);
+  color: var(--mut);
+}
+.gerekce-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.gerekce-search-row .field {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.gerekce-hit-count {
+  font: 600 11.5px/1 var(--font-ui);
+  color: var(--mut);
+  white-space: nowrap;
+}
+.gerekce-body {
+  font: 400 14.5px/1.68 var(--font-read, var(--font-ui));
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.gerekce-body p {
+  margin: 0 0 11px;
+}
+.gerekce-body p:last-child { margin-bottom: 0; }
+.gerekce-body p.is-subhead {
+  font-family: var(--font-ui);
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--ac);
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+.gerekce-body mark.gk-hit {
+  background: color-mix(in srgb, #f59e0b 38%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+@media (max-width: 560px) {
+  .gerekce-meta-actions { margin-left: 0; width: 100%; }
+  .gerekce-body { font-size: 14px; line-height: 1.62; }
+  .gerekce-meta-bar { padding: 7px 9px; }
 }
 
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }

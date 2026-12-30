@@ -1,12 +1,12 @@
-const CACHE = 'mevzuat-v18';
+const CACHE = 'mevzuat-v19';
 const FONT_CACHE = 'mevzuat-fonts-v1';
 const ASSETS = [
   './',
   'index.html',
-  'styles.css?v=27',
-  'parser.js?v=27',
-  'parasal.js?v=27',
-  'app.js?v=27',
+  'styles.css?v=28',
+  'parser.js?v=28',
+  'parasal.js?v=28',
+  'app.js?v=28',
   'icon.svg',
   'icon-192.png',
   'icon-512.png',
